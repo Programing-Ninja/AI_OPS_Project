@@ -36,12 +36,6 @@ stages:
             large:
             - 0.505
             - 0.15
-          fsoco_map:
-            blue_cone: blue
-            yellow_cone: yellow
-            orange_cone: orange
-            large_orange_cone: large_orange
-            unknown_cone:
     outs:
     - path: data/interim/labels/sim
       hash: md5
@@ -52,3 +46,130 @@ stages:
       hash: md5
       md5: 6cd65424cdcd4f020621c7fc0294284e
       size: 2542
+  ingest:
+    cmd: python -m src.data.ingest_ray
+    deps:
+    - path: data/interim/labels/sim
+      hash: md5
+      md5: f772ba6729ad98ed046bd7520cb58d30.dir
+      size: 7250856
+      nfiles: 14400
+    - path: data/raw/fsoco
+      hash: md5
+      md5: 90f66cd25deb55a492a2377264bf5b76.dir
+      size: 14529721590
+      nfiles: 16757
+    - path: data/raw/sim
+      hash: md5
+      md5: 5e18212cb93f5bf8ac12178a47630f18.dir
+      size: 3574925164
+      nfiles: 28832
+    - path: src/data/ingest_ray.py
+      hash: md5
+      md5: f7334860a37cd997d5b1565092ebc78b
+      size: 6147
+    - path: src/data/scene_stats.py
+      hash: md5
+      md5: b4c1042149f7391417e6de2440004074
+      size: 1051
+    params:
+      params.yaml:
+        classes:
+        - blue
+        - yellow
+        - orange
+        - large_orange
+        ingest:
+          sample_fps: 5
+          max_side: 1280
+          jpeg_quality: 95
+          phash_max_dist: 16
+          min_blur_var: 40.0
+          ray:
+            num_cpus: 6
+            object_store_mb: 1024
+    outs:
+    - path: data/interim/frames
+      hash: md5
+      md5: 24912d05b9b78e785350b943ec5c1998.dir
+      size: 5884326955
+      nfiles: 45558
+    - path: data/interim/manifest.parquet
+      hash: md5
+      md5: d2b463970410f8fad4f0899054ced903
+      size: 3326052
+    - path: reports/ingest.json
+      hash: md5
+      md5: ffa14d6da9560e275c9059e38f63df2f
+      size: 272
+  validate:
+    cmd: python -m src.data.validate
+    deps:
+    - path: data/interim/frames
+      hash: md5
+      md5: 24912d05b9b78e785350b943ec5c1998.dir
+      size: 5884326955
+      nfiles: 45558
+    - path: data/interim/manifest.parquet
+      hash: md5
+      md5: d2b463970410f8fad4f0899054ced903
+      size: 3326052
+    - path: src/data/validate.py
+      hash: md5
+      md5: 033ac1714b0a0eee2cea0535f9fe3850
+      size: 2411
+    params:
+      params.yaml:
+        classes:
+        - blue
+        - yellow
+        - orange
+        - large_orange
+        validate:
+          max_empty_frac: 0.15
+          max_dup_frac: 0.1
+          max_blurry_frac: 0.2
+          min_per_class: 200
+    outs:
+    - path: reports/validate.json
+      hash: md5
+      md5: 96bfabf6410942bd8a363eca41e2dcee
+      size: 639
+  split:
+    cmd: python -m src.data.split
+    deps:
+    - path: data/interim/manifest.parquet
+      hash: md5
+      md5: d2b463970410f8fad4f0899054ced903
+      size: 3326052
+    - path: reports/validate.json
+      hash: md5
+      md5: 96bfabf6410942bd8a363eca41e2dcee
+      size: 639
+    - path: src/data/split.py
+      hash: md5
+      md5: 1df45e8dfcc037ef4a00f038dba453df
+      size: 2351
+    params:
+      params.yaml:
+        classes:
+        - blue
+        - yellow
+        - orange
+        - large_orange
+        seed: 42
+        split:
+          val_frac: 0.1
+          sim_test_map: CompetitionMap2
+          leak_phash_dist: 16
+          audit_frames: 150
+    outs:
+    - path: data/processed
+      hash: md5
+      md5: 2d4ac3e056603f9a05e88c537bde29e1.dir
+      size: 1824198
+      nfiles: 5
+    - path: reports/split.json
+      hash: md5
+      md5: 9de180622c50a26d1815a917f008e5a0
+      size: 613

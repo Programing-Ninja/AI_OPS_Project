@@ -1,0 +1,39 @@
+{
+ "leaks_dropped": 1,
+ "splits": {
+  "test_fsoco": {
+   "frames": 999,
+   "fsoco": 999,
+   "blue": 5326,
+   "yellow": 6273,
+   "orange": 2441,
+   "large_orange": 700
+  },
+  "test_sim": {
+   "frames": 3598,
+   "sim": 3598,
+   "blue": 23853,
+   "yellow": 23943,
+   "orange": 0,
+   "large_orange": 1233
+  },
+  "train": {
+   "frames": 16262,
+   "fsoco": 6550,
+   "sim": 9712,
+   "blue": 99187,
+   "yellow": 106617,
+   "orange": 15171,
+   "large_orange": 8868
+  },
+  "val": {
+   "frames": 1806,
+   "fsoco": 736,
+   "sim": 1070,
+   "blue": 10963,
+   "yellow": 11926,
+   "orange": 1845,
+   "large_orange": 1002
+  }
+ }
+}

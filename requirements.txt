@@ -3,3 +3,8 @@ opencv-python-headless
 pyyaml
 msgpack-rpc-python
 pytest
+dvc
+ray[data]
+pandas
+pyarrow
+prometheus_client

@@ -115,21 +115,25 @@ services/jetson/    app.py, trt_engine.py
 
 ## 5. Data schemas
 
-**`data/interim/manifest.parquet`** (one row per kept frame)
+**`data/interim/manifest.parquet`** (one row per raw image, written by `ingest`)
 
 | column | type | notes |
 |---|---|---|
-| frame_id | str | `{source}/{session}/{idx:06d}` |
-| source | str | `sim` \| `jetson` \| `fsoco` |
-| session | str | sim run, SVO file, or FSOCO team folder; used as the split group |
-| path | str | relative path of the JPEG |
-| width, height | int | |
-| ts | float | seconds from session start (NaN for FSOCO) |
-| luma, saturation, blur | float | scene stats |
-| phash | str | 64-bit hex |
+| frame_id | str | `{source}/{session}/{stem}` |
+| source | str | `sim` \| `fsoco` (\| `jetson` later) |
+| session | str | sim `<map>_<scenario>`, FSOCO team prefix; the dedup group |
+| src, lbl | str | raw image / raw label paths |
+| path, label_path | str | repo-relative paths in `data/interim/frames/{images,labels}/…` (long side ≤ `ingest.max_side`) |
+| hint | str | `test` for FSOCO `val` (the baseline's held-out set), else empty |
 | label_source | str | `gt_sim` \| `fsoco` \| `teacher` \| `human` |
-| needs_review | bool | teacher frames with min conf < `autolabel.review_conf` |
-| split | str | `train` \| `val` \| `test` \| `audit` (set by `split`) |
+| orig_w, orig_h, width, height | int | before / after resize |
+| luma, saturation, blur | float | `scene_stats()`; blur = Laplacian variance at 640 px width |
+| phash | str | 256-bit pHash, 64 hex chars |
+| n_boxes, n_blue, n_yellow, n_orange, n_large_orange, min_box_px | int/float | label stats after clipping |
+| boxes_clipped | int | boxes clipped back inside the image |
+| bytes_in, ok, error, has_label, dup, blurry | — | throughput / quality flags |
+
+**`data/processed/`** (written by `split`): `{train,val,test_fsoco,test_sim}.txt` (repo-relative image paths, one per line) plus `splits.parquet` (`frame_id, source, session, path, label_path, split`).
 
 **Labels:** YOLO txt (`cls cx cy w h`, normalised). Jetson frames also store per-box distance in metres from ZED depth, in `labels_meta/*.json`.
 **Drift reference** (`drift_reference.json`, an MLflow artifact): `{feature: {"bins": [...], "hist": [...]}}`.
@@ -161,12 +165,12 @@ Alert rule: `max(coneops_drift_psi) > 0.2 for 1m` → webhook `POST /drift/alert
 
 | Stage | cmd | deps | outs / metrics |
 |---|---|---|---|
-| ingest | `python -m src.data.ingest_ray` | `data/raw`, `src/data/ingest_ray.py`, `scene_stats.py` | `data/interim/frames`, `manifest.parquet`; metrics `reports/ingest.json` |
-| label | `python -m src.data.label_sim` | manifest, `raw/sim/*/meta.jsonl`, raw FSOCO labels | `data/interim/labels` |
+| label_sim | `python -m src.data.label_sim` | `data/raw/sim`, `label_sim.py` | `data/interim/labels/sim`; metrics `reports/label_sim.json` |
+| ingest | `python -m src.data.ingest_ray` | `data/raw/{sim,fsoco}`, sim labels, `ingest_ray.py`, `scene_stats.py` | `data/interim/frames`, `manifest.parquet`; metrics `reports/ingest.json` |
 | train_teacher | `python -m src.train.train_teacher` | FSOCO subset | `models/teacher.pt`; `reports/teacher.json` |
 | autolabel | `python -m src.data.autolabel` | manifest, teacher.pt | `data/interim/labels_teacher`, `review_queue.csv` |
-| validate | `python -m src.data.validate` | labels, manifest | `reports/validate.json` (exit 1 on failure) |
-| split | `python -m src.data.split` | labels, manifest | `data/processed/{train,val,test,audit}`, `dataset.yaml` |
+| validate | `python -m src.data.validate` | manifest, frames | `reports/validate.json` (exit 1 on failure) |
+| split | `python -m src.data.split` | manifest, `reports/validate.json` | `data/processed/*.txt`, `splits.parquet`; metrics `reports/split.json` |
 | train | `mlflow run . -e train` | processed, `params.yaml:train` | `models/student.pt`, `reports/train.json` |
 | evaluate | `python -m src.train.evaluate` | student.pt, baseline, processed | `reports/eval.json`, plots |
 | export | `python -m src.train.export` | student.pt | `models/student.onnx`, `drift_reference.json` |

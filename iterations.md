@@ -35,3 +35,21 @@
   - FSDS has **no small orange cones**, so that class must come from FSOCO.
   - **35.7 % of teleport poses overlapped a cone**, which occasionally knocked cones away while the referee keeps their initial positions. The depth "missing" check removed ~1.8k such boxes, and footprint rejection sampling now prevents it in future captures. Known limitation: a few displaced cones per map are visible but unlabelled.
   - `simSetTimeOfDay` darkens the ground at every hour, so it's used only for `dusk`. CompetitionMap3's default lighting is dusk-like even in `clear`.
+
+## Iteration 3 — Ray ingestion, validation, split (27 Oct 2026)
+**Objective:** Add FSOCO as the real-world source and build the data-engineering part of the DVC DAG: Ray ingestion (decode, resize, clean labels, scene stats, dedup), a validation gate, and leakage-safe splits, with measured throughput.
+**Method:**
+- FSOCO (14.5 GB, YOLO, same 4 classes and order as the baseline) moved to `data/raw/fsoco` and versioned with DVC. The cache switched to hardlinks, so no duplicate local copy.
+- `ingest` (Ray Data, 6 CPUs): caps the long side at 1280, writes JPEG plus cleaned labels into `data/interim/frames`, computes scene stats and a 256-bit pHash, and marks near-duplicates per session. Test frames are never dropped.
+- `validate`: 6 checks with thresholds from `params.yaml`; exits 1 on failure. `split` depends on its report.
+- `split`: `test_fsoco` = original FSOCO val (the baseline was trained on FSOCO train after the 14 Sep move, as the user confirmed); `test_sim` = held-out map CompetitionMap2; `val` = random 10 %; train/val frames near-duplicating any test frame are dropped.
+- 17 unit tests (projection, scene stats, pHash, dedup, label checks, clipping, split rules, leak guard).
+
+**Results:**
+- Throughput: **22,779 images / 17.1 GB in 113 s = 202 frames/s, 152 MB/s** (6 Ray CPUs). Scaling 1→6 CPUs: 63 → 169 frames/s on a sample, with diminishing returns beyond 6 (I/O-bound).
+- The validation gate caught two real problems on the first run, and both were fixed at the source rather than by loosening thresholds:
+  - 614 FSOCO boxes spilled outside the image; now clipped in ingest (1,145 boxes clipped overall).
+  - The 64-bit pHash flagged 14.5 % of frames, a false-positive rate that the sim (random poses, no true duplicates) exposed. Switched to 256-bit at distance ≤ 16 (calibrated by sim/FSOCO rates and visual pair review): 113 duplicates (0.5 %).
+- A second subtle issue: dedup across FSOCO train and val had silently removed 16 test images; now test frames are kept first. `test_fsoco` = **999 images, identical labels to the baseline's val**.
+- Final splits: train 16,262 (9,712 sim + 6,550 FSOCO), val 1,806, test_fsoco 999, test_sim 3,598. Leak guard dropped 1 frame. All classes ≥ 8.8k boxes in train; small orange comes only from FSOCO (15.2k).
+- Disk: 29 GB free. The local DVC remote (`~/dvcstore`, 19 GB) is a second copy on the same disk.

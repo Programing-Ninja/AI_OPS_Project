@@ -13,3 +13,47 @@ stages:
     metrics:
     - reports/label_sim.json:
         cache: false
+  ingest:
+    cmd: python -m src.data.ingest_ray
+    deps:
+    - data/interim/labels/sim
+    - data/raw/fsoco
+    - data/raw/sim
+    - src/data/ingest_ray.py
+    - src/data/scene_stats.py
+    params:
+    - classes
+    - ingest
+    outs:
+    - data/interim/frames
+    - data/interim/manifest.parquet
+    metrics:
+    - reports/ingest.json:
+        cache: false
+  validate:
+    cmd: python -m src.data.validate
+    deps:
+    - data/interim/frames
+    - data/interim/manifest.parquet
+    - src/data/validate.py
+    params:
+    - classes
+    - validate
+    metrics:
+    - reports/validate.json:
+        cache: false
+  split:
+    cmd: python -m src.data.split
+    deps:
+    - data/interim/manifest.parquet
+    - reports/validate.json
+    - src/data/split.py
+    params:
+    - classes
+    - seed
+    - split
+    outs:
+    - data/processed
+    metrics:
+    - reports/split.json:
+        cache: false

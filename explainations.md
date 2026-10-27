@@ -144,3 +144,67 @@ dvc stage add -n label_sim -d src/data/label_sim.py -d src/common/config.py -d d
 dvc repro && dvc push                                  # remote: ~/dvcstore (local, no cloud)
 ```
 `-p label,classes` makes the stage depend only on those `params.yaml` sections, so tweaking `train.*` never re-labels. `-M` marks the label summary as a metric, so `dvc metrics diff` shows how a filter change moved the class counts.
+
+## Iteration 3 — Ray ingestion, validation, split
+
+### Pipeline (DVC DAG)
+```
+data/raw/sim.dvc ─► label_sim ─┐
+data/raw/sim.dvc ──────────────┼─► ingest (Ray) ─► validate (gate) ─► split
+data/raw/fsoco.dvc ────────────┘
+```
+`validate` writes `reports/validate.json` and exits 1 on any failed check. `split` depends on that report, so DVC never produces splits from data that failed validation.
+
+### Ray Data ingestion (`src/data/ingest_ray.py`)
+One row per raw image goes in. Each row is a pure function of its inputs, so Ray can schedule rows anywhere:
+```python
+df = ray.data.from_items(rows, override_num_blocks=a.num_cpus * 8).map(process).to_pandas()
+```
+`process` decodes the image, caps the long side at 1280 px (FSOCO goes up to 6024×4024; YOLO resizes to `imgsz=1280` anyway, so nothing is lost), writes a JPEG and the cleaned label into `data/interim/frames/{images,labels}/<source>/<session>/`, and returns scene and label statistics. Sim JPEGs that need no resize are byte-copied, avoiding generation loss.
+- **Blocks:** `override_num_blocks` matters. With Ray's default block count a 600-image run used only part of the CPUs.
+- **`cv2.setNumThreads(1)`:** OpenCV multithreads internally, so 6 Ray workers × N OpenCV threads oversubscribe the cores and the 1-CPU baseline isn't really single-core. Pinning OpenCV makes Ray the only source of parallelism.
+
+| Ray CPUs | frames/s | MB/s | (1,500-image sample) |
+|---|---|---|---|
+| 1 | 63 | 48 | |
+| 3 | 103 | 78 | |
+| 6 | 169 | 128 | chosen: knee of the curve, leaves RAM headroom |
+| 10 | 188 | 143 | disk I/O + fixed start-up dominate |
+
+### Label cleaning: clip spilling boxes
+614 FSOCO rows had boxes extending past the image (e.g. `cy=0.0024, h=0.117` → top at −0.056): truncated cones from a sloppy conversion. They're clipped to the image in corner space and re-centred; rows that collapse below 0.1 % size are dropped:
+```python
+x1, y1 = np.clip(b[:, 1] - b[:, 3] / 2, 0, 1), np.clip(b[:, 2] - b[:, 4] / 2, 0, 1)
+x2, y2 = np.clip(b[:, 1] + b[:, 3] / 2, 0, 1), np.clip(b[:, 2] + b[:, 4] / 2, 0, 1)
+out = np.stack([b[:, 0], (x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1], 1)
+```
+
+### Near-duplicate detection: calibrating pHash with the sim as a negative control
+pHash = resize to a small grey image → 2D DCT → keep the low-frequency block → 1 bit per coefficient (above/below the median). Similar images give hashes a few bits apart.
+
+The first version (64-bit, 8×8 block, distance ≤ 6) flagged 14.5 % of frames and failed the gate. Sim frames come from **random poses**, so true duplicates are essentially impossible and the sim's duplicate rate is a direct false-positive rate. It was 14.7 %, and 36 % on dark sessions: 64 bits only encode the sky/horizon/asphalt layout every driving frame shares. Even exact 64-bit matches hit 0.18 % of sim frames.
+
+| Hash | dist ≤ | sim (false-positive control) | FSOCO | FSOCO / sim |
+|---|---|---|---|---|
+| 64-bit | 6 | 14.7 % | 14.2 % | 1.0× |
+| 64-bit | 0 | 0.18 % | 0.88 % | 4.9× |
+| 256-bit | 16 | 0.33 % | 1.9 % | 5.8× |
+| 256-bit | 24 | 0.70 % | 4.4 % | 6.3× |
+
+Visual review of flagged pairs: at 256-bit d = 22–24, FSOCO pairs are consecutive video frames where the car has clearly moved (keep both). At d = 16 they are genuinely near-identical. The few sim pairs at d ≤ 16 are two random poses that landed on almost the same view (correctly dropped). **Chosen: 256-bit, distance ≤ 16.** Hashes are stored as 64-char hex, and distances are computed vectorised:
+```python
+def hamming_to(H, h):                       # H: (n, 32) uint8 rows, h: (32,) one hash
+    return np.unpackbits(H ^ h, axis=1).sum(1)
+```
+
+### Split rules (`src/data/split.py`)
+| Split | Rule | Why |
+|---|---|---|
+| `test_fsoco` | original FSOCO `val` (999) | The baseline was trained on FSOCO `train` after the 14 Sep move. Its untouched val is the only fair comparison |
+| `test_sim` | every frame of one held-out map (`CompetitionMap2`) | Tests generalisation to an unseen track and layout, not just unseen poses |
+| `val` | random 10 % of the remaining pool | FSOCO's own train/val split is random with all 18 teams in both, so grouping by team gains nothing here |
+| `train` | the rest | |
+
+**Leakage guard:** any train or val frame within 16 bits of *any* test frame of the same source is dropped. FSOCO's random split put consecutive video frames on both sides. The baseline trained on those, but our model won't, so our comparison is, if anything, stricter on us.
+
+Split files list image paths **relative to the repo root**, so they're portable (laptop, Docker, CI). The training step resolves them to absolute paths at run time. Ultralytics resolves relative list entries against the list file's folder, and its `'./'` replacement corrupts `../` paths.

@@ -1,0 +1,6 @@
+outs:
+- md5: 90f66cd25deb55a492a2377264bf5b76.dir
+  size: 14529721590
+  nfiles: 16757
+  hash: md5
+  path: fsoco

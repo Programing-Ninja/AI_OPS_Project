@@ -1,5 +1,7 @@
 [core]
     remote = local
     autostage = true
+[cache]
+    type = "hardlink,symlink"
 ['remote "local"']
     url = /home/harshvardhan/dvcstore
