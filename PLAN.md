@@ -10,7 +10,7 @@ Source of truth: `my_proposal.txt`, scored against `AI Application Evaluation Gu
 | O1 | Beat the baseline (`~/Raftar/zed_test/Yolo/best.pt`) | mAP@50-95 on the FSOCO real test split ≥ baseline + 0.02 |
 | O2 | Quantify sim→real drift | Report mAP(sim-test) − mAP(real-test) for a sim-only model vs the sim+real model, plus PSI of scene stats |
 | O7 | Auto-labelling quality | Teacher labels reach ≥ 0.85 mAP@50 vs hand labels on a 150-frame audit set of Jetson captures; low-confidence frames go to manual review |
-| O3 | Edge deployment | Jetson TensorRT FP16, p95 latency ≤ 25 ms at 640 px, served over REST |
+| O3 | Edge deployment | Jetson TensorRT FP16, p95 latency ≤ 25 ms at the deployed imgsz (baseline runs at 1280), served over REST |
 | O4 | Reproducibility | Every model maps to a git commit, an MLflow run ID and a `dvc.lock` hash; `dvc repro` from clean is green |
 | O5 | Monitoring | Drift alert fires in Grafana within 2 min of a sim-only image stream being fed to the API |
 | O6 | Data pipeline throughput | Ray ingestion throughput is measured and reported (frames/s, MB/s) |

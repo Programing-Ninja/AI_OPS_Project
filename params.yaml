@@ -1,0 +1,60 @@
+seed: 42
+classes: [blue, yellow, orange, large_orange]
+
+collect:
+  sim: {resolution: [1280, 720], fov_deg: 90, fps: 10, cone_height_m: {small: 0.325, large: 0.505}}
+  jetson: {resolution: HD720, fps: 15, compression: LOSSLESS}
+
+ingest:
+  sample_fps: 5
+  phash_max_dist: 6
+  min_blur_var: 40.0
+  ray: {num_cpus: 6, batch_size: 64}
+
+label:
+  min_box_px: 6
+  max_occlusion: 0.6
+  fsoco_map: {blue_cone: blue, yellow_cone: yellow, orange_cone: orange, large_orange_cone: large_orange, unknown_cone: null}
+
+teacher:
+  model: yolo11x.pt
+  imgsz: 1280
+  epochs: 60
+  batch: 2
+
+autolabel:
+  conf: 0.25
+  review_conf: 0.5
+  iou_agree: 0.6
+
+validate:
+  max_empty_frac: 0.15
+  max_dup_across_splits: 0
+  min_per_class: 200
+
+split:
+  ratios: {train: 0.8, val: 0.1, test: 0.1}
+  group_by: session
+  audit_frames: 150
+
+train:
+  model: yolo11n.pt
+  imgsz: 1280
+  epochs: 100
+  batch: 8
+  patience: 20
+  lr0: 0.01
+  mosaic: 1.0
+  hsv_v: 0.4
+  sources: [sim, fsoco, jetson]
+
+export:
+  format: onnx
+  opset: 17
+  half: false
+  drift_bins: 10
+
+gate:
+  min_map_gain: 0.02
+  max_p95_latency_ms: 25
+  primary_metric: fsoco_test/map50_95

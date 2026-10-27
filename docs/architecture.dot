@@ -1,0 +1,14 @@
+digraph ConeOps {
+  rankdir=TB; compound=true; newrank=true; nodesep=0.35; ranksep=0.45; fontname="Helvetica"; node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, fillcolor="#eef2f7"]; edge [fontname="Helvetica", fontsize=9];
+  subgraph cluster_src { label="Data sources"; style=dashed; fsds [label="FSDS simulator\n(frames + cone GT + pose)"]; zed [label="Jetson + ZED 2i\n(SVO2 captures)"]; fsoco [label="FSOCO\n(public, labelled)"]; }
+  subgraph cluster_pipe { label="pipeline profile  —  DVC DAG (CI)"; style=filled; fillcolor="#fdf6e3";
+    ingest [label="ingest\n(Ray Data: decode, sample,\npHash dedup, scene stats)"]; label [label="label\n(sim projection, FSOCO map)"]; teacher [label="train_teacher\n(YOLO11x on FSOCO)"]; autolabel [label="autolabel\n(Ray GPU actor)"]; validate [label="validate\n(data quality gate)"]; split [label="split\n(by session)"]; train [label="train\n(mlflow run, docker_env)"]; evaluate [label="evaluate\n(FSOCO / audit / sim)"]; export [label="export\n(ONNX + drift reference)"]; gate [label="gate\n(mAP + latency)"];
+    ingest -> label -> validate; teacher -> autolabel; ingest -> autolabel -> validate -> split -> train -> evaluate -> export -> gate; }
+  dvcremote [label="DVC remote\n~/dvcstore", shape=cylinder, fillcolor="#e8f5e9"]; mlflow [label="MLflow :5000\ntracking + registry\n(alias @production)", shape=cylinder, fillcolor="#e8f5e9"];
+  fsds -> ingest; zed -> ingest; fsoco -> ingest; fsoco -> teacher; split -> dvcremote [style=dotted, label="dvc push"]; train -> mlflow [label="params, metrics,\nartifacts"]; gate -> mlflow [label="register +\nset alias"];
+  subgraph cluster_serve { label="serve profile  —  docker compose"; style=filled; fillcolor="#e3f2fd";
+    ui [label="frontend :3000\n(nginx, static HTML/JS)"]; gw [label="gateway :8000\n(FastAPI, TLS)"]; inf [label="inference :8001\n(mlflow models serve,\nONNXRuntime)  metrics :9101"]; prom [label="Prometheus :9090"]; graf [label="Grafana :3001"]; push [label="Pushgateway :9091"]; nodeexp [label="node-exporter :9100"];
+    ui -> gw [label="REST (API_BASE)"]; gw -> inf [label="POST /invocations"]; }
+  jet [label="jetson-node :8002\n(FastAPI + TensorRT)", fillcolor="#fff3e0"]; gw -> jet [label="POST /invocations"]; mlflow -> inf [label="models:/coneops@production"]; mlflow -> jet [label="ONNX → TRT build", style=dashed];
+  gw -> prom [dir=back, label="scrape"]; inf -> prom [dir=back]; jet -> prom [dir=back]; nodeexp -> prom [dir=back]; push -> prom [dir=back]; gate -> push [style=dotted, label="stage metrics"]; prom -> graf; graf -> gw [label="drift alert\nwebhook", style=dashed]; gw -> mlflow [label="runs / registry", style=dashed];
+}
