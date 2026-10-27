@@ -53,3 +53,16 @@
 - A second subtle issue: dedup across FSOCO train and val had silently removed 16 test images; now test frames are kept first. `test_fsoco` = **999 images, identical labels to the baseline's val**.
 - Final splits: train 16,262 (9,712 sim + 6,550 FSOCO), val 1,806, test_fsoco 999, test_sim 3,598. Leak guard dropped 1 frame. All classes ≥ 8.8k boxes in train; small orange comes only from FSOCO (15.2k).
 - Disk: 29 GB free. The local DVC remote (`~/dvcstore`, 19 GB) is a second copy on the same disk.
+
+## Iteration 4 — Training + tracking (in progress, paused 27 Oct)
+**Objective:** Evaluate the baseline, fine-tune candidates with MLflow tracking beyond autolog, and close the DVC DAG with `train → evaluate → export → gate → register`.
+**Done so far:**
+- Env: the project now runs on the existing `ml_lab` env (Ultralytics + CUDA torch already there). MLflow, ONNX, ONNX Runtime GPU and Ray were added (additive only), and Ultralytics was upgraded to 8.4.67 to match the baseline (YOLO26 + MuSGD need 8.4).
+- Baseline: `models/baseline.pt` is DVC-tracked. Its recipe was recovered from the checkpoint (the training script isn't on this machine): YOLO26n-p2_lean (1.46M params), polish stage of 18 epochs, MuSGD lr 3e-4, augmentation off except flip, batch 8, RAM cache. Architecture saved to `configs/model/yolo26n-p2_lean-cones.yaml` (rebuilds an identical model).
+- Baseline metrics (`eval_baseline` stage): test_fsoco **mAP50-95 0.573**, mAP50 0.821; test_sim 0.230 (the sim→real gap seen from the real side); AP50 by cone height on test_fsoco: <16 px 0.60, 16–32 0.85, 32–64 0.91, ≥64 0.95.
+- Code: size-binned AP evaluator (unit-tested), `evaluate.py` logging to MLflow, ONNX pyfunc `ConeModel` (matches Ultralytics within 1.6 px, CUDA EP), `export.py` (ONNX + quantile drift reference + latency benchmark), `gate.py` (vs @production or baseline, registers the pyfunc, moves the @production/@previous aliases). 21 tests passing.
+- Incidents:
+  1. An Ultralytics `predict` on a list source loads the whole list at once (OOM at 999 images). Fixed by feeding batch-sized chunks.
+  2. Training at batch 8 / 1280 px with the P2 head overflows 6 GB VRAM. Ultralytics' automatic batch retry leaks data-loader workers, and the TaskAlignedAssigner's CPU fallback (up to 104 cones × 136k anchors) exhausted RAM. That crashed the session and rebooted the machine. Fix: batch 2 (2.2 GB VRAM, ~8 img/s, RAM stable), and every GPU job now runs under `scripts/resource_guard.sh` (kills the job below 1.2 GB free RAM or at 97 °C).
+
+**Remaining:** decide the experiment budget, then run the candidate fine-tune(s) and the full DAG through gate/register.

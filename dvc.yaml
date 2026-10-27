@@ -57,3 +57,76 @@ stages:
     metrics:
     - reports/split.json:
         cache: false
+  eval_baseline:
+    cmd: python -m src.train.evaluate --weights models/baseline.pt --name 
+      baseline --splits test_fsoco test_sim val
+    deps:
+    - data/processed
+    - models/baseline.pt
+    - src/train/data.py
+    - src/train/evaluate.py
+    - src/train/metrics.py
+    params:
+    - train.imgsz
+    metrics:
+    - reports/eval_baseline.json:
+        cache: false
+  train:
+    cmd: python -m src.train.train
+    deps:
+    - data/processed
+    - models/baseline.pt
+    - src/train/data.py
+    - src/train/train.py
+    params:
+    - classes
+    - seed
+    - train
+    outs:
+    - models/candidate.pt
+    metrics:
+    - reports/train.json:
+        cache: false
+  evaluate:
+    cmd: python -m src.train.evaluate --weights models/candidate.pt --name 
+      candidate --splits test_fsoco test_sim val
+    deps:
+    - data/processed
+    - models/candidate.pt
+    - src/train/evaluate.py
+    - src/train/metrics.py
+    params:
+    - train.imgsz
+    metrics:
+    - reports/eval_candidate.json:
+        cache: false
+  export:
+    cmd: python -m src.train.export
+    deps:
+    - data/interim/manifest.parquet
+    - data/processed
+    - models/candidate.pt
+    - src/train/export.py
+    - src/train/pyfunc_model.py
+    params:
+    - export
+    - train.imgsz
+    outs:
+    - models/candidate.onnx
+    - models/drift_reference.json
+    metrics:
+    - reports/export.json:
+        cache: false
+  gate:
+    cmd: python -m src.train.gate
+    deps:
+    - models/candidate.onnx
+    - reports/eval_baseline.json
+    - reports/eval_candidate.json
+    - reports/export.json
+    - src/train/gate.py
+    params:
+    - gate
+    metrics:
+    - reports/gate.json:
+        cache: false

@@ -1,4 +1,5 @@
-PY := env -u PYTHONPATH PYTHONNOUSERSITE=1 $(HOME)/miniconda3/envs/coneops/bin/python
+ENV ?= ml_lab
+PY := env -u PYTHONPATH PYTHONNOUSERSITE=1 PATH=$(HOME)/miniconda3/envs/$(ENV)/bin:$(PATH) python
 
 test:
 	$(PY) -m pytest -q tests

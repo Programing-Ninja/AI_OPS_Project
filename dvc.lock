@@ -10,8 +10,8 @@ stages:
       nfiles: 28832
     - path: src/common/config.py
       hash: md5
-      md5: 1cfaa93dd09d2a945fb6edf3c09681d0
-      size: 539
+      md5: 47815c533278987377bf0751a96ccedb
+      size: 1927
     - path: src/data/label_sim.py
       hash: md5
       md5: 3b331c698773d28a813e22555464bd93
@@ -173,3 +173,36 @@ stages:
       hash: md5
       md5: 9de180622c50a26d1815a917f008e5a0
       size: 613
+  eval_baseline:
+    cmd: python -m src.train.evaluate --weights models/baseline.pt --name 
+      baseline --splits test_fsoco test_sim val
+    deps:
+    - path: data/processed
+      hash: md5
+      md5: 2d4ac3e056603f9a05e88c537bde29e1.dir
+      size: 1824198
+      nfiles: 5
+    - path: models/baseline.pt
+      hash: md5
+      md5: 065bd9e4d47fdaae94992db2be3a5037
+      size: 3997430
+    - path: src/train/data.py
+      hash: md5
+      md5: 3a5f47c06e9756a66602e44fd6b2ad0b
+      size: 871
+    - path: src/train/evaluate.py
+      hash: md5
+      md5: ba5e5a96ff150ae09fd8b8bfb9d2bbab
+      size: 3468
+    - path: src/train/metrics.py
+      hash: md5
+      md5: c61907df2967e515c148f2f893c3b492
+      size: 2387
+    params:
+      params.yaml:
+        train.imgsz: 1280
+    outs:
+    - path: reports/eval_baseline.json
+      hash: md5
+      md5: 2afbc0dd8b6b31d088c10a4f65252e88
+      size: 1537

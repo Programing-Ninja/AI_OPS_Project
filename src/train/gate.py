@@ -1,0 +1,53 @@
+import json
+from mlflow import MlflowClient
+from src.common.config import ROOT, mlflow_setup, params
+from src.common.log import get_logger
+from src.common.metrics import stage_metrics
+
+log = get_logger('gate')
+P = params('gate')
+MODEL = 'coneops'
+
+def production_metric(client, key):
+    """Primary metric of the current @production version, falling back to the baseline report before anything is registered."""
+    try:
+        v = client.get_model_version_by_alias(MODEL, 'production')
+        return client.get_run(v.run_id).data.metrics[key], f'v{v.version}', v.version
+    except Exception:
+        split, metric = key.split('/')
+        return json.loads((ROOT / 'reports/eval_baseline.json').read_text())[split][metric], 'baseline', None
+
+def register(mlflow, client, run_id, prev):
+    with mlflow.start_run(run_id=run_id):
+        info = mlflow.pyfunc.log_model(name='model', python_model=str(ROOT / 'src/train/pyfunc_model.py'), registered_model_name=MODEL,
+                                       artifacts={'onnx': str(ROOT / 'models/candidate.onnx'), 'drift_reference': str(ROOT / 'models/drift_reference.json')},
+                                       pip_requirements=['onnxruntime-gpu', 'opencv-python-headless', 'numpy', 'pandas', 'mlflow'])
+    version = info.registered_model_version
+    if prev:
+        client.set_registered_model_alias(MODEL, 'previous', prev)
+    client.set_registered_model_alias(MODEL, 'production', version)
+    return version
+
+def main():
+    with stage_metrics('gate', log):
+        mlflow = mlflow_setup()
+        client = MlflowClient()
+        run_id = json.loads((ROOT / 'reports/train.json').read_text())['run_id']
+        cand = json.loads((ROOT / 'reports/eval_candidate.json').read_text())
+        exp = json.loads((ROOT / 'reports/export.json').read_text())
+        split, metric = P['primary_metric'].split('/')
+        prod, prod_name, prod_version = production_metric(client, P['primary_metric'])
+        checks = {'map_gain': (round(cand[split][metric] - prod, 4), P['min_map_gain']), 'latency_p95_ms': (exp['infer_p95_ms'], P['max_p95_latency_ms'])}
+        ok = checks['map_gain'][0] >= checks['map_gain'][1] and checks['latency_p95_ms'][0] <= checks['latency_p95_ms'][1]
+        report = {'promoted': ok, 'candidate_run': run_id, 'compared_to': prod_name, 'candidate': cand[split][metric], 'production': prod,
+                  'checks': {k: {'value': v, 'threshold': t} for k, (v, t) in checks.items()}}
+        if ok:
+            report['registered_version'] = register(mlflow, client, run_id, prod_version)
+        client.set_tag(run_id, 'gate', 'promoted' if ok else 'rejected')
+        (ROOT / 'reports/gate.json').write_text(json.dumps(report, indent=1))
+        log.info('%s', report)
+        if not ok:
+            raise SystemExit(1)
+
+if __name__ == '__main__':
+    main()

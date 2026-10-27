@@ -1,0 +1,54 @@
+import base64
+import time
+import cv2
+import mlflow.pyfunc
+import numpy as np
+
+def letterbox(img, size):
+    """Resize keeping aspect ratio and pad to size x size (pad value 114, as in training)."""
+    h, w = img.shape[:2]
+    r = size / max(h, w)
+    nh, nw = round(h * r), round(w * r)
+    top, left = (size - nh) // 2, (size - nw) // 2
+    out = np.full((size, size, 3), 114, np.uint8)
+    out[top:top + nh, left:left + nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
+    return out, r, left, top
+
+def decode(b64):
+    img = cv2.imdecode(np.frombuffer(base64.b64decode(b64), np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError('could not decode image')
+    return img
+
+class ConeModel(mlflow.pyfunc.PythonModel):
+    """ONNXRuntime cone detector. Input: DataFrame[image_b64, conf]. Output per row: boxes (x1,y1,x2,y2 px of the original image), scores, classes, infer_ms."""
+
+    def load_context(self, context):
+        self.load(context.artifacts['onnx'])
+
+    def load(self, path):
+        import onnxruntime as ort
+        if hasattr(ort, 'preload_dlls'):
+            ort.preload_dlls()  # CUDA/cuDNN from the nvidia-* pip wheels, if present
+        self.sess = ort.InferenceSession(path, providers=[p for p in ('CUDAExecutionProvider', 'CPUExecutionProvider') if p in ort.get_available_providers()])
+        self.inp, self.provider = self.sess.get_inputs()[0], self.sess.get_providers()[0]
+        self.size = self.inp.shape[2]
+        return self
+
+    def detect(self, img, conf=0.25):
+        x, r, left, top = letterbox(img, self.size)
+        x = np.ascontiguousarray(x[..., ::-1].transpose(2, 0, 1)[None], np.float32) / 255
+        t = time.perf_counter()
+        out = self.sess.run(None, {self.inp.name: x})[0][0]  # (300, 6): x1 y1 x2 y2 conf cls (end2end, NMS-free)
+        ms = (time.perf_counter() - t) * 1000
+        out = out[out[:, 4] >= conf]
+        boxes = (out[:, :4] - [left, top, left, top]) / r
+        boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, img.shape[1])
+        boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, img.shape[0])
+        return {'boxes': boxes.round(1).tolist(), 'scores': out[:, 4].round(4).tolist(), 'classes': out[:, 5].astype(int).tolist(), 'infer_ms': round(ms, 2)}
+
+    def predict(self, context, model_input, params=None):
+        conf = model_input['conf'] if 'conf' in model_input else [0.25] * len(model_input)
+        return [self.detect(decode(b), float(c)) for b, c in zip(model_input['image_b64'], conf)]
+
+mlflow.models.set_model(ConeModel())  # models-from-code: logged by file path, no pickling

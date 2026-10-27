@@ -58,23 +58,29 @@ split:
   audit_frames: 150
 
 train:
-  model: yolo11n.pt
+  name: ft_sim_fsoco
+  init: models/baseline.pt
+  sources: [sim, fsoco]
   imgsz: 1280
-  epochs: 100
+  epochs: 15
   batch: 8
-  patience: 20
-  lr0: 0.01
-  mosaic: 1.0
+  patience: 5
+  optimizer: MuSGD
+  lr0: 0.0003
+  lrf: 0.1
+  mosaic: 0.0
+  close_mosaic: 0
   hsv_v: 0.4
-  sources: [sim, fsoco, jetson]
+  fraction: 1.0
+  workers: 4
 
 export:
-  format: onnx
   opset: 17
   half: false
   drift_bins: 10
+  bench_images: 105
 
 gate:
   min_map_gain: 0.02
-  max_p95_latency_ms: 25
-  primary_metric: fsoco_test/map50_95
+  max_p95_latency_ms: 30
+  primary_metric: test_fsoco/map50_95
