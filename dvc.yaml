@@ -1,0 +1,15 @@
+stages:
+  label_sim:
+    cmd: python -m src.data.label_sim
+    deps:
+    - data/raw/sim
+    - src/common/config.py
+    - src/data/label_sim.py
+    params:
+    - classes
+    - label
+    outs:
+    - data/interim/labels/sim
+    metrics:
+    - reports/label_sim.json:
+        cache: false

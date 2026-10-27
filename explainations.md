@@ -45,3 +45,102 @@ dets = backends[backend].predict(img_bytes, conf)
 
 ### Error envelope
 Every failure returns `{"error": {"code", "message", "request_id"}}` with a fixed HTTP code per error type (LLD §2), so the UI can show friendly messages by `code` and logs can be joined by `request_id`.
+
+## Iteration 2 — Simulator data collection
+
+### Driving the sim without a controller: teleport
+FSDS exposes AirSim's `simSetVehiclePose`, so the car is placed directly at sampled poses instead of being driven. Each pose is a random track midpoint plus lateral/longitudinal jitter and a yaw perturbation, which gives more viewpoint variety than a lap would, with no control code:
+```python
+k = rng.integers(len(mids))
+lat, lon = rng.uniform(-P['lateral_m'], P['lateral_m']), rng.uniform(-2, 2)
+yaw = heads[k] + math.radians(np.clip(rng.normal(0, P['yaw_std_deg']), -30, 30))
+```
+The RNG is seeded with `crc32(map) + seed`. Python's `hash()` is randomised per process and would make runs unreproducible.
+
+### Track midpoints and heading without ordering the cones
+Blue cones are on the left and yellow on the right. Pairing each blue cone with its nearest yellow gives a midpoint. The driving direction is the blue→yellow vector rotated by +90°, so the cones never need ordering along the track:
+```python
+d = yn - b                          # points to the right of the car
+heading = np.arctan2(d[:, 0], -d[:, 1])   # rotate (dx, dy) -> (-dy, dx)
+```
+
+### Coordinate frames (verified empirically)
+- The referee returns cones in Unreal world **centimetres**, along with the car start position. ENU metres = `((x - sx)/100, -(y - sy)/100)`; the minus sign converts Unreal's left-handed y to ENU, as the FSDS ROS bridge does.
+- `simGetVehiclePose` and each image's `camera_position/orientation` are already ENU relative to the start. Teleport set and get agree to 1 cm once the car is stationary. An early mismatch was leftover momentum, which is why the script now holds brake and handbrake.
+- The cone base sits at the car pose's `z` (≈ 0.25), not at 0. Using `z = 0` put the projected boxes about 40 px too low.
+
+### Labels by projection (`src/data/label_sim.py`)
+The camera body frame is x forward, y left, z up. A world point is rotated into the camera with the transposed quaternion rotation matrix, then projected with a pinhole model (f = (W/2)/tan(FOV/2) = 640 px):
+```python
+xc, yc, zc = (np.array([*c['xyz'], ground_z]) - cam_t) @ quat_to_R(*cam_q)   # (p - t) @ R  ==  Rᵀ (p - t)
+u = W / 2 - f * yc / xc                          # left (+y) -> smaller u
+full = [u - half, H/2 - f*(zc + h)/xc, u + half, H/2 - f*zc/xc]   # apex .. base
+```
+Four filters, all set in `params.yaml → label`:
+| Filter | Rule | Why |
+|---|---|---|
+| behind camera | `xc < 0.5` | Projection is meaningless |
+| tiny | box height < `min_box_px` (8) | Horizon cones a few pixels tall are noise, not signal |
+| truncated | clipped area < `min_visible_frac` (0.6) × full area | A cone cut off at the image edge would otherwise get a box much wider than its visible part |
+| occluded | planar depth at box centre < `xc − 0.5 m` | Something nearer is in front |
+
+Capture and labelling are separate stages on purpose. Changing a filter re-labels from the saved depth and pose in under a second per session, with no need to re-run the sim.
+
+### Lighting and weather variety
+`simEnableWeather` + `simSetWeatherParameter` (0 rain, 1 road wetness, 7 fog) works on every scenario. `simSetTimeOfDay` makes the ground almost black at *every* hour on these maps (mean ground brightness 6–15 vs 76 when disabled), so it's used only for the deliberate low-light `dusk` scenario. Scenarios: `clear`, `dusk`, `fog`, `rain`.
+
+### Launch quirks
+- AirSim's `-settings=<path>` argument fails (`parse error - unexpected '='`), because the plugin matches `settings` without the `=`. AirSim reads `settings.json` from the **launch directory** first, so `scripts/sim.sh` does `cd configs/fsds` before starting, and the repo config is used without touching `~/Formula-Student-Driverless-Simulator/settings.json`.
+- `pkill -f "Blocks FSOnline"` kills the shell that runs it, because the pattern appears in its own command line. The `"[B]locks FSOnline"` regex matches the sim but not itself.
+- The depth camera is captured at 320×180. A full-resolution float depth list over msgpack-RPC is slow, and the occlusion check only needs one sample per box.
+- ROS Humble's `PYTHONPATH` leaks a pytest plugin into the env. The `Makefile` runs Python with `env -u PYTHONPATH PYTHONNOUSERSITE=1`.
+
+### Making collection ~4× faster
+| Change | Single-instance fps |
+|---|---|
+| Initial (`settle_s` 0.25) | 2.4 |
+| `settle_s` 0.05 | 4.7 |
+| + 4 sim instances in parallel (one per map) | about 3.5 each, ~13 combined (expected) |
+
+**Why a short settle is safe:** each image response carries the camera pose *at render time*, and labels use that pose, not the requested one. To confirm the render really is at the new pose, the test teleported back and forth between two far-apart poses. It compared each capture against a reference taken after 1 s at the same pose: even with no settle, the mean pixel difference was 2–3 grey levels (clouds and noise), where a stale frame would differ by tens. The remaining ~165 ms per frame is the sim's render and RPC round-trip.
+
+**Why parallel instances fit:** one FSDS instance uses about 0.9 GB RAM and 1.1 GB VRAM. Each instance gets its own launch directory, `run/fsds_<port>/settings.json`, generated from the repo config with a different `ApiServerPort`:
+```bash
+sed "s/\"SettingsVersion\": 1.2,/\"SettingsVersion\": 1.2, \"ApiServerPort\": $PORT,/" configs/fsds/settings.json > run/fsds_$PORT/settings.json
+```
+`sim.sh stop <port>` kills only the process listening on that port (`ss -ltnpH "sport = :$PORT"`), so instances are managed independently. `?listen` was dropped from the map URL, because every instance would otherwise fight over UDP port 7777. Competition maps load as `/Game/Competition/CompetitionMapN`; the bare name hangs the loader without any error.
+
+### Verifying labels after collection
+Four checks, because "the boxes looked right in a 4-frame preview" isn't enough at 14k frames:
+| Check | How | Result |
+|---|---|---|
+| Integrity | rows = jpg = depth = 900 per session; `cv2.imread` every jpg | 16/16 sessions complete, 0 unreadable |
+| Stale renders | mean abs diff of consecutive 160×90 frames; a stale image would duplicate the previous one | 0 near-duplicates (minimum diff 2.7 vs threshold 1.5) |
+| Colour in box | share of near boxes (≥ 40 px) whose crop has ≥ 8 % pixels in the class hue range | 0.95–0.98 on TrainingMap clear/dusk. Unreliable on competition maps and in fog, because the sim's yellow cones are pale cream and fog desaturates colour |
+| Spot check | random frames per map and scenario drawn with boxes | Found boxes on empty asphalt (TrainingMap rain #331) |
+
+### Knocked-over cones and the depth "missing" check
+The referee reports each cone's *initial* position. A teleport that drops the car on a cone (35.7 % of poses had a cone inside the 3.8 × 2.0 m car footprint) can knock it away, leaving a label on empty ground. The depth image tells the two cases apart: in the **upper 60 %** of the box, only the cone itself sits at the cone's distance `xc`, while the ground behind it is farther away (a ray through a point 0.13 m above the ground, from a camera 1 m up, meets the ground ≈ 15 % beyond `xc`):
+```python
+d = cone_depth(depth, x1, y1, x2, y2, W, H)              # depths in the upper 60 % of the box
+if np.median(d) < xc - P['occlusion_margin_m']:          # mostly hidden behind something nearer
+    continue
+if y2 - y1 >= P['verify_min_px'] and d.min() > xc + max(0.3, P['missing_rel'] * xc):
+    continue                                             # nothing at the cone's distance: knocked away
+```
+The **median** is used for occlusion, so a partly hidden cone (still visible) is kept, while the **minimum** is used for "missing": a single cone pixel at the right distance proves the cone is there. Boxes under 16 px tall are skipped, since they cover only ~4 pixels of the 320×180 depth map. Result: ~1.8k boxes removed and frame #331's two phantom boxes gone, while partly occluded large-orange cones went *up* by 600.
+
+To prevent it in future, `sample_pose` resamples until no cone lies inside the car's footprint in the car frame:
+```python
+fx, fy = dx * cos(yaw) + dy * sin(yaw), -dx * sin(yaw) + dy * cos(yaw)   # cones in the car frame
+if not np.any((np.abs(fx) < hl) & (np.abs(fy) < hw)): return x, y, yaw
+```
+
+### DVC: raw data + first stage
+```bash
+dvc add data/raw/sim                                   # 28,832 files → one md5 in data/raw/sim.dvc
+dvc stage add -n label_sim -d src/data/label_sim.py -d src/common/config.py -d data/raw/sim \
+    -p label,classes -o data/interim/labels/sim -M reports/label_sim.json "python -m src.data.label_sim"
+dvc repro && dvc push                                  # remote: ~/dvcstore (local, no cloud)
+```
+`-p label,classes` makes the stage depend only on those `params.yaml` sections, so tweaking `train.*` never re-labels. `-M` marks the label summary as a metric, so `dvc metrics diff` shows how a filter change moved the class counts.

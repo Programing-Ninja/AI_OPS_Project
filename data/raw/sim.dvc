@@ -1,0 +1,6 @@
+outs:
+- md5: 5e18212cb93f5bf8ac12178a47630f18.dir
+  size: 3574925164
+  nfiles: 28832
+  hash: md5
+  path: sim

@@ -18,3 +18,20 @@
 - Test plan: 32 cases (14 unit, 11 integration, 4 e2e, 3 performance) mapped to the ACs.
 
 **Results:** `docs/{HLD,LLD,test_plan}.md`, `docs/architecture.{dot,png}`, `params.yaml`. The design adds the Pushgateway (DVC stages are batch jobs Prometheus can't scrape) and MLflow aliases (`@production`/`@previous`) for rollback.
+
+## Iteration 2 — Simulator data collection (27 Oct 2026)
+**Objective:** Collect labelled sim frames from FSDS across 4 maps (TrainingMap, CompetitionMap1–3) × 4 scenarios (clear, dusk, fog, rain), 900 frames each, versioned with DVC.
+**Method:**
+- `src/collect/fsds_capture.py` teleports the car to jittered poses around track midpoints, sets weather and time of day, and saves a 1280×720 JPEG, a 320×180 depth PNG, and the camera pose per frame.
+- `src/data/label_sim.py` (DVC stage `label_sim`) projects the referee cones through each frame's camera pose into YOLO boxes. Filters: behind the camera, < 8 px, < 60 % visible, mostly occluded, or *missing* (depth shows only ground behind the box).
+- Speed: the settle time was cut 0.25 → 0.05 s (verified safe), and 4 sim instances run in parallel on ports 41451–54. The run was paused and resumed once: capture is resumable from `frames.jsonl` row counts with identical poses. A 97 °C GPU thermal guard and a lid-close sleep block ran alongside.
+- Quality checks: an integrity scan (rows/jpg/depth counts, decodability), a duplicate-frame scan (stale renders), a colour-in-box score, and visual spot checks.
+
+**Results:**
+- 14,400 frames (3.4 GB), all sessions complete, 0 unreadable, 0 stale duplicates. Raw data in `data/raw/sim.dvc` (md5 `5e18212c…`), pushed to `~/dvcstore`.
+- Throughput: 2.4 fps → ~10 fps combined on clear/fog/rain, ~6 fps on dusk (GPU-bound at 98 %). Collection took ~45 min of wall time; peak GPU temperature 73 °C.
+- Labels: **190,812 boxes, 13.3 per frame** (blue 91,311 / yellow 93,612 / large_orange 5,889 / **orange 0**). Labelling takes 26 s for all frames.
+- Findings:
+  - FSDS has **no small orange cones**, so that class must come from FSOCO.
+  - **35.7 % of teleport poses overlapped a cone**, which occasionally knocked cones away while the referee keeps their initial positions. The depth "missing" check removed ~1.8k such boxes, and footprint rejection sampling now prevents it in future captures. Known limitation: a few displaced cones per map are visible but unlabelled.
+  - `simSetTimeOfDay` darkens the ground at every hour, so it's used only for `dusk`. CompetitionMap3's default lighting is dusk-like even in `clear`.

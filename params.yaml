@@ -2,7 +2,20 @@ seed: 42
 classes: [blue, yellow, orange, large_orange]
 
 collect:
-  sim: {resolution: [1280, 720], fov_deg: 90, fps: 10, cone_height_m: {small: 0.325, large: 0.505}}
+  sim:
+    fsds_python: ~/FSDS/repo/python
+    maps: [TrainingMap, Competition/CompetitionMap1, Competition/CompetitionMap2, Competition/CompetitionMap3]
+    frames_per_scenario: 900
+    settle_s: 0.05
+    lateral_m: 1.2
+    yaw_std_deg: 12
+    footprint_m: [1.9, 1.0]
+    depth_max_m: 60
+    scenarios:
+      clear: {tod: null, fog: 0.0, rain: 0.0, wet: 0.0}
+      dusk: {tod: '18:30', fog: 0.0, rain: 0.0, wet: 0.0}
+      fog: {tod: null, fog: 0.35, rain: 0.0, wet: 0.0}
+      rain: {tod: null, fog: 0.1, rain: 0.6, wet: 0.7}
   jetson: {resolution: HD720, fps: 15, compression: LOSSLESS}
 
 ingest:
@@ -12,8 +25,12 @@ ingest:
   ray: {num_cpus: 6, batch_size: 64}
 
 label:
-  min_box_px: 6
-  max_occlusion: 0.6
+  min_box_px: 8
+  min_visible_frac: 0.6
+  occlusion_margin_m: 0.5
+  verify_min_px: 16
+  missing_rel: 0.07
+  cone_dims_m: {small: [0.325, 0.12], large: [0.505, 0.15]}
   fsoco_map: {blue_cone: blue, yellow_cone: yellow, orange_cone: orange, large_orange_cone: large_orange, unknown_cone: null}
 
 teacher:

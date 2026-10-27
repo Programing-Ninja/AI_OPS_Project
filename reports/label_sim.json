@@ -1,0 +1,141 @@
+{
+ "total": {
+  "frames": 14400,
+  "empty_frames": 0,
+  "blue": 91311,
+  "yellow": 93612,
+  "orange": 0,
+  "large_orange": 5889
+ },
+ "boxes_per_frame": 13.250833333333333,
+ "sessions": {
+  "CompetitionMap1_clear": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5479,
+   "yellow": 5813,
+   "orange": 0,
+   "large_orange": 446
+  },
+  "CompetitionMap1_dusk": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5690,
+   "yellow": 5766,
+   "orange": 0,
+   "large_orange": 376
+  },
+  "CompetitionMap1_fog": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5497,
+   "yellow": 5801,
+   "orange": 0,
+   "large_orange": 429
+  },
+  "CompetitionMap1_rain": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5337,
+   "yellow": 5663,
+   "orange": 0,
+   "large_orange": 506
+  },
+  "CompetitionMap2_clear": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 6005,
+   "yellow": 6036,
+   "orange": 0,
+   "large_orange": 315
+  },
+  "CompetitionMap2_dusk": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 6033,
+   "yellow": 5957,
+   "orange": 0,
+   "large_orange": 273
+  },
+  "CompetitionMap2_fog": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5938,
+   "yellow": 5915,
+   "orange": 0,
+   "large_orange": 338
+  },
+  "CompetitionMap2_rain": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5890,
+   "yellow": 6051,
+   "orange": 0,
+   "large_orange": 307
+  },
+  "CompetitionMap3_clear": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5630,
+   "yellow": 5855,
+   "orange": 0,
+   "large_orange": 411
+  },
+  "CompetitionMap3_dusk": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5593,
+   "yellow": 5889,
+   "orange": 0,
+   "large_orange": 449
+  },
+  "CompetitionMap3_fog": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5568,
+   "yellow": 5701,
+   "orange": 0,
+   "large_orange": 386
+  },
+  "CompetitionMap3_rain": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5445,
+   "yellow": 5584,
+   "orange": 0,
+   "large_orange": 372
+  },
+  "TrainingMap_clear": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5936,
+   "yellow": 5981,
+   "orange": 0,
+   "large_orange": 332
+  },
+  "TrainingMap_dusk": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5844,
+   "yellow": 5904,
+   "orange": 0,
+   "large_orange": 325
+  },
+  "TrainingMap_fog": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5768,
+   "yellow": 5876,
+   "orange": 0,
+   "large_orange": 309
+  },
+  "TrainingMap_rain": {
+   "frames": 900,
+   "empty_frames": 0,
+   "blue": 5658,
+   "yellow": 5820,
+   "orange": 0,
+   "large_orange": 315
+  }
+ }
+}

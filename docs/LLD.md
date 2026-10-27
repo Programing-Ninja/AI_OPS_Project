@@ -96,8 +96,8 @@ Also: `GET /ping` → 200 (MLflow), `GET /version` → MLflow version; jetson-no
 ## 4. Modules & classes
 
 ```
-src/common/   config.py (load params.yaml + env), log.py (JSON logger), metrics.py (push_stage_metrics)
-src/collect/  fsds_capture.py, jetson_capture.py
+src/common/   config.py (load params.yaml + sim camera), log.py (file + stderr logger), metrics.py (push_stage_metrics)
+src/collect/  fsds_capture.py, jetson_capture.py      scripts/  sim.sh (start/stop FSDS), collect_sim.sh (all maps)
 src/data/     ingest_ray.py, label_sim.py, autolabel.py, validate.py, split.py, scene_stats.py
 src/train/    train_teacher.py, train.py, evaluate.py, export.py, gate.py, pyfunc_model.py
 services/gateway/   app.py, backends.py, drift.py, mlflow_client.py, schemas.py
@@ -107,7 +107,7 @@ services/jetson/    app.py, trt_engine.py
 | Class / function | Responsibility |
 |---|---|
 | `scene_stats(img, boxes=None) -> dict` | luma, saturation, blur (Laplacian variance), box area, n_cones. Shared by ingest, export and gateway, so training and serving compute features identically. |
-| `project_cones(cones_world, pose, K, T_cam) -> boxes` | Sim ground truth: 3D cone frustum corners → 2D box, clipped to the image, with occlusion checked against the depth image |
+| `project_cones(cones, cam_t, cam_q, ground_z, cam, depth) -> boxes` | Sim ground truth: pinhole projection of the cone base and apex, ± half-width; drops boxes that are behind the camera, too small (< `min_box_px`), truncated (< `min_visible_frac` visible) or occluded (planar depth at box centre < distance − margin) |
 | `ConeModel(mlflow.pyfunc.PythonModel)` | `load_context` creates the ONNX session and starts the `:9101` metrics server; `predict` decodes, letterboxes, runs ONNX, applies NMS and rescales |
 | `InferenceBackend` (ABC) → `HttpBackend(url, timeout)` | `predict(img_bytes, conf) -> list[Detection]`; `local` and `jetson` are two instances with different URLs |
 | `DriftMonitor(reference, window, threshold)` | `update(stats)`, `psi() -> dict`, `alert -> bool` |
@@ -133,7 +133,9 @@ services/jetson/    app.py, trt_engine.py
 
 **Labels:** YOLO txt (`cls cx cy w h`, normalised). Jetson frames also store per-box distance in metres from ZED depth, in `labels_meta/*.json`.
 **Drift reference** (`drift_reference.json`, an MLflow artifact): `{feature: {"bins": [...], "hist": [...]}}`.
-**Sim capture record** (`raw/sim/<session>/meta.jsonl`): `{"idx", "ts", "pose": {"xyz", "quat"}, "cones": [{"xyz", "color"}], "K": [[...]], "T_cam_car": [[...]]}`.
+**Sim capture** (`raw/sim/<map>_<scenario>/`): `NNNNNN.jpg` (1280×720, q95), `NNNNNN_depth.png` (320×180 uint16 mm, planar depth), plus
+- `session.json`: `{"map", "scenario", "tod", "fog", "rain", "wet", "camera": {"width", "height", "fov_deg", "depth_size"}, "cones": [{"xyz": [x, y], "color"}], "n_frames", "created"}`, with cones in ENU metres relative to the car start (static per map)
+- `frames.jsonl`: one line per frame, `{"idx", "cam_t": [x, y, z], "cam_q": [w, x, y, z], "ground_z"}`, where the camera pose is ENU world and the body frame is x fwd, y left, z up
 
 ## 6. Prometheus metrics
 
@@ -170,4 +172,4 @@ Alert rule: `max(coneops_drift_psi) > 0.2 for 1m` → webhook `POST /drift/alert
 | export | `python -m src.train.export` | student.pt | `models/student.onnx`, `drift_reference.json` |
 | gate | `python -m src.train.gate` | eval.json, onnx | `reports/gate.json` (exit 1 when not promoted) |
 
-Every stage logs JSON lines to `logs/<stage>.log` and pushes duration, throughput and status to the Pushgateway in a `finally:` block, so failures are visible too.
+Every stage logs timestamped lines to `logs/<stage>.log` and pushes duration, throughput and status to the Pushgateway in a `finally:` block, so failures are visible too.

@@ -1,0 +1,54 @@
+schema: '2.0'
+stages:
+  label_sim:
+    cmd: python -m src.data.label_sim
+    deps:
+    - path: data/raw/sim
+      hash: md5
+      md5: 5e18212cb93f5bf8ac12178a47630f18.dir
+      size: 3574925164
+      nfiles: 28832
+    - path: src/common/config.py
+      hash: md5
+      md5: 1cfaa93dd09d2a945fb6edf3c09681d0
+      size: 539
+    - path: src/data/label_sim.py
+      hash: md5
+      md5: 3b331c698773d28a813e22555464bd93
+      size: 4818
+    params:
+      params.yaml:
+        classes:
+        - blue
+        - yellow
+        - orange
+        - large_orange
+        label:
+          min_box_px: 8
+          min_visible_frac: 0.6
+          occlusion_margin_m: 0.5
+          verify_min_px: 16
+          missing_rel: 0.07
+          cone_dims_m:
+            small:
+            - 0.325
+            - 0.12
+            large:
+            - 0.505
+            - 0.15
+          fsoco_map:
+            blue_cone: blue
+            yellow_cone: yellow
+            orange_cone: orange
+            large_orange_cone: large_orange
+            unknown_cone:
+    outs:
+    - path: data/interim/labels/sim
+      hash: md5
+      md5: f772ba6729ad98ed046bd7520cb58d30.dir
+      size: 7250856
+      nfiles: 14400
+    - path: reports/label_sim.json
+      hash: md5
+      md5: 6cd65424cdcd4f020621c7fc0294284e
+      size: 2542
