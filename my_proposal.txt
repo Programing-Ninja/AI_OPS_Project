@@ -1,0 +1,7 @@
+Making an autonomous car's perception system is a complicated endeavour where vaious team members have to work together to achieve the common goal while systems should remain reproducible and tractible.
+
+The problem I propose is making a simplified object detection framework for autonomous cars, to keep things simple, we will deemarkate our tracks with different coloured cones. I have access to a simulator which will give me the ocrrect possition of the cones as ground truth and I plan on collecting data, maintain it via dvc and then use it to train models better than baseline with faster deployment and CI with MLFLow and DVC. 
+
+Demonstration will be the drift between simulator vs real world and the accuracy of detection of cones in the real world setting deployed on an edge compute device (jetson orin nano, that I have access to already).
+
+To make this feasible. I already have access to the edge device, a baseline model and a simulator which will let me get the data, the challenge is to develop a reproducibl epipleine from collecting data to training, validating and then deploying, which will be the part of this project

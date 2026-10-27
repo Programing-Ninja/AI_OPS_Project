@@ -1,0 +1,9 @@
+data/
+mlruns/
+mlartifacts/
+*.db
+__pycache__/
+*.pt
+*.onnx
+*.engine
+.venv/
