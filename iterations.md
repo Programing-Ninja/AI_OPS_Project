@@ -99,3 +99,19 @@
 **Results:**
 - E2E-02: 200 sim frames streamed through the gateway → luma PSI 5.0, saturation 2.5, blur 1.0, conf 0.79 → alert.
 - Tests: 40 unit + gateway-integration tests pass (mocked backend), and 4 live tests pass against the running stack (IT-07, IT-08, PT-02, E2E-02).
+
+## Iteration 7 — Jetson edge node (14 Nov 2026)
+**Objective:** Serve the same model on the car's Jetson Orin Nano with TensorRT, behind the same `/invocations` contract, monitored by the laptop's Prometheus.
+**Method:**
+- Jetson: JetPack R39.2 (L4T 39.2.1), TensorRT 10.16, Python 3.12, MAXN_SUPER, reached over Tailscale. A venv with `--system-site-packages` reuses the system TensorRT bindings and adds FastAPI, cuda-python, OpenCV and prometheus_client (the system OpenCV was built against an older numpy).
+- An FP32 ONNX (static 1280², end-to-end head) is exported on the laptop. `trtexec --fp16` builds the engine **on the device** (engines are tied to the GPU/TRT version), taking 11 min.
+- `services/jetson/app.py`: a `TrtEngine` binds host/device buffers once (TRT 10 tensor API, `execute_async_v3` on a CUDA stream), with a lock around the single execution context. Preprocessing is identical to the pyfunc (letterbox 114, RGB, /255). It serves `/invocations` (MLflow scoring format), `/ping`, `/health` and `/metrics` (`coneops_infer_seconds`, `coneops_jetson_temp_c`, `coneops_jetson_gpu_util`).
+- Gateway: `JETSON_URL=http://100.120.20.111:8002` in `.env`, so `backend=jetson` works without code changes. Prometheus scrapes the node.
+- `scripts/jetson_deploy.sh <onnx> <tag>` does copy → on-device build → benchmark → restart.
+- Incidents: (1) a remote `pkill -f 'uvicorn app:app'` matched its own SSH command line and killed the session (fixed with `pgrep -f '[u]vicorn …'`); (2) the node died with the SSH session until started with `setsid … & disown`; (3) some thermal zones return "No data available", which crashed `/metrics` until reads were made tolerant.
+**Results:**
+- `trtexec` on the Orin Nano, 1280 px FP16: p50 17.9 ms, **p95 18.3 ms**, 60 qps (AC3 target ≤ 25 ms, met at engine level).
+- Inside the Python node: p50 26.8 / p95 27.2 ms. The extra ~9 ms is copying the 20 MB FP32 input from pageable memory; pinned buffers or uint8 upload with on-GPU normalisation would close most of it.
+- Through the gateway over Tailscale: p50 108 / p95 166 ms. Same detections as the laptop model on the same frame (7 blue, 12 yellow).
+
+**Laptop GPU fault (18:35):** the kernel logged NVIDIA Xid 31 (MMU fault, `CE2_PBDMA0`) and set "Node Reboot Required". New CUDA contexts fail with `cudaErrorUnknown` (999); the Jetson and the remote training box are unaffected. The reboot is deferred until the remote `train` stage has pulled its results, then evaluate/export/gate run on the recovered GPU.

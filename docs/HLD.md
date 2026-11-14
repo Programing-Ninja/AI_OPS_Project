@@ -90,7 +90,7 @@ ConeOps is a reproducible, monitored lifecycle for the cone detector: **collect 
 | `docker compose up` | mlflow, inference (CPU ONNX), gateway, frontend (nginx), prometheus, alertmanager, pushgateway, grafana, node-exporter | one shared `coneops-py` image for the Python services |
 | `scripts/serve_native.sh` | mlflow, inference on the GPU (:8011), gateway, frontend | low-latency path; compose's gateway can point at it via `INFERENCE_URL` |
 | native (`make repro`) | DVC pipeline in the `ml_lab` env; `train` runs on the remote GPU box | pushes stage metrics to the Pushgateway |
-| edge | jetson-node on the Orin Nano, scraped by the laptop's Prometheus over LAN | not built yet |
+| edge | jetson-node on the Orin Nano (JetPack R39.2, TensorRT 10.16), `scripts/jetson_deploy.sh` builds the FP16 engine on-device and starts the node on :8002; scraped by the laptop's Prometheus over Tailscale | engine p95 18.3 ms at 1280 px |
 
 ## 9. Risks
 

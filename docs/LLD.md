@@ -8,7 +8,7 @@
 | gateway | 8000 | — |
 | inference (container, CPU ONNX) | 8001, metrics 9101 | `INFERENCE_URL` (default `http://inference:8001`) |
 | inference (native GPU, `serve_native.sh`) | 8011, metrics 9111 | `INFERENCE_URL=http://host.docker.internal:8011` |
-| jetson-node | 8002 (LAN) | `JETSON_URL` (empty = backend disabled) |
+| jetson-node | 8002 (Tailscale/LAN) | `JETSON_URL` in `.env` (empty = backend disabled) |
 | mlflow | 5000 | `MLFLOW_TRACKING_URI` |
 | prometheus / alertmanager / pushgateway / grafana / node-exporter | 9090 / 9093 / 9091 / 3001 / 9100 | `PUSHGATEWAY_URL` |
 
@@ -104,7 +104,7 @@ src/train/    data.py (split lists → YOLO yaml, per-source caps), train.py (lo
 services/gateway/   app.py (FastAPI routes, error envelope, Prometheus metrics), drift.py (psi, DriftMonitor)
 services/frontend/  index.html, app.js, style.css (served by nginx)
 services/Dockerfile one image for mlflow / inference / gateway        monitoring/  prometheus.yml, alerts.yml, alertmanager.yml, grafana/
-services/jetson/    app.py, trt_engine.py (not built yet)
+services/jetson/    app.py (FastAPI + `TrtEngine`: TRT 10 tensor API, cuda-python buffers, one context behind a lock)
 ```
 
 | Class / function | Responsibility |

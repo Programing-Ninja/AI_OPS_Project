@@ -313,3 +313,33 @@ The queue entry records the alert labels, the max PSI and the model version. `ma
 
 ### Dashboard as code
 `scripts/make_dashboard.py` holds the 14 panels as a list of `(title, type, [(PromQL, legend)], unit, width)` tuples and lays them out on Grafana's 24-column grid, so panels are reviewed as code rather than as a 500-line JSON file.
+
+## Iteration 7 — Jetson edge node
+
+### Why build the engine on the Jetson
+A TensorRT engine is compiled for one GPU architecture and TRT version (kernel tactics are timed on the actual device), so it can't be built on the laptop and copied over. The portable artifact is the ONNX file. `trtexec --fp16` on the Orin Nano picks FP16 kernels per layer and saves `coneops_<tag>_fp16.engine` (6.8 MB). The ONNX is exported as **FP32** with a static 1280² input; TRT does its own precision selection, which is more robust than feeding it an already-FP16 graph.
+
+### TensorRT 10 inference loop (`services/jetson/app.py`)
+TRT 10 replaced binding indices with named tensors. Buffers are allocated once at start-up and their device addresses bound to the context, so each request is just copy-in → enqueue → copy-out on one CUDA stream:
+```python
+for i in range(self.engine.num_io_tensors):
+    n = self.engine.get_tensor_name(i)
+    host = np.empty(tuple(self.engine.get_tensor_shape(n)), trt.nptype(self.engine.get_tensor_dtype(n)))
+    dev = cudart.cudaMalloc(host.nbytes)[1]
+    self.ctx.set_tensor_address(n, dev)
+...
+self.ctx.execute_async_v3(self.stream)
+```
+An execution context isn't safe for concurrent use, so calls are serialised with a lock (a single-camera car doesn't need more). Pre/post-processing mirrors the pyfunc exactly (letterbox with 114 padding, RGB, /255, un-letterbox, clip), and the end-to-end YOLO26 head outputs final boxes, so no NMS runs on the device.
+
+### Same contract, swappable backend
+The node accepts the MLflow scoring body (`dataframe_split` with `image_b64`, `conf`) and returns `{"predictions": [{boxes, scores, classes, infer_ms}]}`. The gateway's `backend=jetson` is therefore just a different URL (`JETSON_URL`); the response, drift-free path and error mapping (503 when unreachable, 504 on timeout) are shared.
+
+### Where the milliseconds go
+| Measurement | p95 |
+|---|---|
+| `trtexec` (H2D + GPU compute + D2H) | 18.3 ms |
+| inside the node's `detect()` (adds `np.copyto` of a 20 MB FP32 tensor + pageable-memory H2D) | 27.2 ms |
+| laptop gateway → Jetson over Tailscale (adds base64 upload of the JPEG, network RTT) | 166 ms |
+
+The ~9 ms gap between the engine and the node is input transfer. Uploading the uint8 letterboxed image (4.9 MB) to pinned memory and normalising on the GPU would remove most of it.

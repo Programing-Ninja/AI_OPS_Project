@@ -44,10 +44,10 @@ Test plan: [test_plan.md](test_plan.md). Commands: `make test-unit` (unit + gate
 | E2E-01 | pass | `tests/e2e/test_ui.py`: headless Chrome over DevTools uploads a FSOCO frame in the Detect tab → overlay drawn, counts + latency shown, no JS exceptions (`reports/e2e_detect.png`); a non-image upload shows the error box with its request id |
 | E2E-02 | pass | `test_sim_stream_triggers_drift`: 200 sim frames → luma PSI 5.0, saturation 2.5, blur 1.0, conf 0.79 → alert |
 | E2E-03 | pending | needs a second registered version (candidate) |
-| E2E-04 | deferred | Jetson node not built |
+| E2E-04 | pass (manual) | `/predict?backend=jetson` through the gateway → 200, `backend: "jetson"`, same detections as `local` on the same frame (7 blue, 12 yellow); `/health` shows `jetson: up`; Prometheus scrapes the node (`coneops_infer_seconds`, `coneops_jetson_temp_c`) |
 | PT-01 | pass | Ray ingestion: 22,779 images, 202 frames/s, 152 MB/s on 6 CPUs (`reports/ingest.json`) |
 | PT-02 | pass | 200 sequential `/predict` at 1280 px: p50 58 ms, **p95 66 ms** (target ≤ 150 ms) |
-| PT-03 | deferred | Jetson TensorRT not built |
+| PT-03 | pass | `trtexec` FP16 engine at 1280 px, 500 runs on the Orin Nano (MAXN_SUPER): latency p50 17.9 ms, **p95 18.3 ms**, 60 qps (GPU compute 16.5 ms). Inside the Python node incl. pageable H2D copy: p50 26.8, p95 27.2 ms; gateway → Jetson over Tailscale p50 108, p95 166 ms |
 
 ## 3. Acceptance criteria
 
@@ -55,7 +55,7 @@ Test plan: [test_plan.md](test_plan.md). Commands: `make test-unit` (unit + gate
 |---|---|---|---|
 | AC1 | candidate ≥ baseline + 0.02 mAP50-95 on FSOCO test | see §4 | see §4 |
 | AC2 | sim→real gap reported | baseline: FSOCO 0.573 vs sim 0.230 mAP50-95; PSI of a sim stream vs real reference 5.0 (luma) | yes |
-| AC3 | Jetson TRT p95 ≤ 25 ms | not built; laptop ONNX FP16 p95 16.6 ms | deferred |
+| AC3 | Jetson TRT p95 ≤ 25 ms | engine p95 18.3 ms (trtexec); 27.2 ms inside the Python node (pageable host copies; pinned buffers would remove most of the gap) | yes (engine) |
 | AC4 | served model → commit + run + `dvc.lock` md5 | registry version → run (tags `git_commit`, `dvc_lock_md5`, `data_version`); `X-Model-Version` on every response | yes |
 | AC5 | drift alert after a sim stream ≤ 2 min | PSI > 0.2 within the 200-frame stream (~25 s); rule `for: 1m` | yes |
 | AC6 | ingestion throughput reported | 202 frames/s, 152 MB/s | yes |
