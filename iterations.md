@@ -150,4 +150,12 @@
 | AP50 tiny (FSOCO) | **0.605** | 0.602 | 0.578 |
 
 Even real-only fine-tuning loses 0.008 on FSOCO-test, so most of the drop comes from re-training the already-polished baseline at lr 3e-4, not from sim. Sim adds only −0.010 on real images but +0.43 on sim.
-- *Far-cone mixed run (in progress):* all FSOCO + 1,992 sim frames chosen for distant cones (the most boxes < 24 px tall per session: 14.8 far cones/frame vs 9.7 on average), lr0 1e-4, 5 epochs. Selection: `far_cone_frames()` in `src/train/data.py`; experiment overrides via `train.py --set`.
+- *Far-cone mixed run* (`ft_far_mix`, MLflow `4a3e1ae0`): all FSOCO + 1,992 sim frames chosen for distant cones (the most boxes < 24 px tall per session: 14.8 far cones/frame vs 9.7 on average), lr0 1e-4 (3× lower), 5 epochs, ~49 min on 3 GPUs. Selection: `far_cone_frames()` in `src/train/data.py`; overrides via `train.py --set`.
+
+| mAP50-95 (AP50 tiny / small) | baseline v1/v4 | FSOCO-only | FSOCO + 3k sim (v2) | FSOCO + 2k far-cone sim, lr 1e-4 |
+|---|---|---|---|---|
+| **test_fsoco** (gate) | **0.573** (0.605 / 0.853) | 0.565 (0.602 / 0.849) | 0.555 (0.578 / 0.848) | 0.556 (0.586 / 0.850) |
+| test_sim | 0.230 (0.494 / 0.800) | 0.179 (0.414 / 0.683) | **0.608** (0.774 / 0.937) | 0.556 (0.776 / 0.936) |
+| val (sim + real) | 0.449 | 0.429 | **0.586** | 0.564 |
+
+**Conclusion of the experiments:** none of the fine-tunes beats the already-polished baseline on real images, so the gate keeps it in production (both experiments are tagged `gate: rejected` in MLflow). Choosing far-cone sim frames and lowering the LR recovered part of the tiny-cone loss on real images (0.578 → 0.586) and kept the sim gain on tiny/small cones (0.776 / 0.936), but sim appearance still pulls real accuracy down slightly. The sim→real gap (AC2) is consistent across all four models: sim data transfers to sim almost perfectly and to real cameras slightly negatively. Next, for real gains: domain randomisation/photometric augmentation on sim, mixing sim only in early epochs, or real Jetson captures (the deferred data source).

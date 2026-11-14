@@ -75,4 +75,12 @@ Fine-tune of the baseline (YOLO26n-p2, 1.46 M params) on FSOCO train (6,550) + s
 | val (sim + FSOCO) | 0.449 | 0.586 | +0.137 |
 | ONNX FP16 p95 (RTX 3050) | 16.6 ms | 15.6 ms | |
 
+**Follow-up experiments** (same gate rule applied, both rejected):
+
+| mAP50-95 | baseline | FSOCO-only (control) | FSOCO + 3k sim (v2) | FSOCO + 2k far-cone sim, lr 1e-4 |
+|---|---|---|---|---|
+| test_fsoco | **0.573** | 0.565 | 0.555 | 0.556 |
+| test_sim | 0.230 | 0.179 | **0.608** | 0.556 |
+| AP50 tiny cones, FSOCO | **0.605** | 0.602 | 0.578 | 0.586 |
+
 **Gate:** map_gain −0.018 < 0.02 → **rejected**. v2 is registered as `@candidate` for traceability; v1 stays `@production`. The result is the sim→real trade-off in numbers: 3k sim frames nearly triple sim-test mAP, but the model drifts slightly away from real-camera appearance, mostly on tiny (< 16 px) cones (AP50 0.605 → 0.578). The gate prevented a regression from reaching the car, which is its purpose. Next experiments (not run, for time): FSOCO-only fine-tune as the control, fewer sim frames or sim only in early epochs, and sim with photometric augmentation.

@@ -407,3 +407,17 @@ v1 was registered before the inference metrics existed, so the baseline weights 
 
 ### Style and CI
 For the submission the rubric's "standard Python style" overrides the original single-blank-line preference: `black -l 120 -S` (PEP 8 spacing, wrapping, single quotes kept), a `.flake8` config (120 columns, black-compatible ignores) with **0 findings**, and a one-line docstring on every public module, class and function. `make ci` runs flake8, the unit and gateway tests and `dvc status`; `make hooks` installs it as a git pre-push hook, so a push is blocked when lint or tests fail.
+
+### Experiments: control and far-cone sim
+`train.py --sources … --set key=value …` runs ad-hoc experiments outside the DVC pipeline (they don't overwrite `models/candidate.pt`), still fully tracked in MLflow. Overrides reach the remote fit as base64 JSON, because YAML like `{sim: {n: 2000, select: far}}` would be mangled by the nested `ssh … bash -c '…'` quoting and brace expansion.
+
+Far-cone selection ranks sim frames by the number of labelled cones under 24 px tall and takes the top frames *per session*, so every map, weather and lighting scenario stays represented:
+```python
+far = sum(1 for r in rows if r.strip() and float(r.split()[4]) * img_h < max_h_px)
+by_sess[p.split('/')[5]].append((far, p))
+...
+keep = [p for frames in by_sess.values() for _, p in sorted(frames, reverse=True)[:per]]
+```
+The list is cached in `runs/datasets/sim_far_<n>.txt` (repo-relative) and synced to the GPU box, which only holds labels for frames it has received.
+
+What the four models show: the FSOCO-only control also loses on FSOCO-test (−0.008), so re-training a polished model costs a little regardless of data; sim adds about −0.01 on real images and up to +0.38 on sim. Far-cone selection with a 3× lower LR recovers part of the tiny-cone loss (0.578 → 0.586) but still doesn't beat the baseline, so the gate correctly keeps it.
