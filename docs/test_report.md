@@ -12,6 +12,8 @@ Test plan: [test_plan.md](test_plan.md). Commands: `make test-unit` (unit + gate
 | UI end-to-end, headless Chrome (`tests/e2e/test_ui.py`) | 2 | 2 | 0 | 0 |
 | **Total automated** | **46** | **46** | **0** | **0** |
 
+One additional live run against the CPU-only inference container failed PT-02 (p95 160 ms > 150 ms); the same test passes when the gateway routes to GPU inference, which is the deployment configuration (`INFERENCE_URL`).
+
 ## 2. Test-plan coverage
 
 | ID | Status | Evidence |
@@ -39,29 +41,38 @@ Test plan: [test_plan.md](test_plan.md). Commands: `make test-unit` (unit + gate
 | IT-07 | pass | `test_live_predict_matches_labels`: real inference service, ≥ 8/10 FSOCO test frames contain a labelled class among detections |
 | IT-08 | pass | `test_live_registry_endpoints`, `test_pipeline_dag_from_dvc_yaml` |
 | IT-09 | pass | `test_drift_alert_queues` |
-| IT-10 | pass (manual) | `dvc repro`: label_sim → … → gate all ran from the DAG; MLflow runs carry `git_commit`, `dvc_lock_md5`, `data_version` |
+| IT-10 | pass | `dvc repro` ran label_sim → ingest → validate → split → train (remote DDP) → evaluate → export → gate from the DAG; gate exits 1 on rejection, which fails the run (CI red) as designed. MLflow runs carry `git_commit`, `dvc_lock_md5`, `data_version` |
 | IT-11 | pass | `test_metrics_exposed` (gateway); inference `coneops_infer_seconds` on :9101/:9111 checked with curl |
 | E2E-01 | pass | `tests/e2e/test_ui.py`: headless Chrome over DevTools uploads a FSOCO frame in the Detect tab → overlay drawn, counts + latency shown, no JS exceptions (`reports/e2e_detect.png`); a non-image upload shows the error box with its request id |
-| E2E-02 | pass | `test_sim_stream_triggers_drift`: 200 sim frames → luma PSI 5.0, saturation 2.5, blur 1.0, conf 0.79 → alert |
-| E2E-03 | pending | needs a second registered version (candidate) |
+| E2E-02 | pass | `test_sim_stream_triggers_drift`: 200 sim frames → luma PSI 5.0, saturation 2.5, blur 1.0, conf 0.78 → alert. Full chain live: Prometheus `InputDrift` firing → Alertmanager → `POST /drift/alert` → `logs/retrain_queue.jsonl` entry **82 s** after the stream started |
+| E2E-03 | pass (drill) | v2 (gate-rejected candidate) promoted by hand (`make promote VERSION=2`) → after restarting inference `/health` and `X-Model-Version` report 2 and v2's `coneops_infer_seconds` appears on :9101 → `make rollback` → both report 1 again |
 | E2E-04 | pass (manual) | `/predict?backend=jetson` through the gateway → 200, `backend: "jetson"`, same detections as `local` on the same frame (7 blue, 12 yellow); `/health` shows `jetson: up`; Prometheus scrapes the node (`coneops_infer_seconds`, `coneops_jetson_temp_c`) |
 | PT-01 | pass | Ray ingestion: 22,779 images, 202 frames/s, 152 MB/s on 6 CPUs (`reports/ingest.json`) |
-| PT-02 | pass | 200 sequential `/predict` at 1280 px: p50 58 ms, **p95 66 ms** (target ≤ 150 ms) |
+| PT-02 | pass (GPU path) | 200 sequential `/predict` at 1280 px through the **containerised gateway → GPU inference**: p50 57 ms, **p95 66 ms** (target ≤ 150 ms). With the CPU-only inference container: p50 146 ms, p95 160 ms (fails, 1 failed run recorded below) |
 | PT-03 | pass | `trtexec` FP16 engine at 1280 px, 500 runs on the Orin Nano (MAXN_SUPER): latency p50 17.9 ms, **p95 18.3 ms**, 60 qps (GPU compute 16.5 ms). Inside the Python node incl. pageable H2D copy: p50 26.8, p95 27.2 ms; gateway → Jetson over Tailscale p50 108, p95 166 ms |
 
 ## 3. Acceptance criteria
 
 | ID | Target | Result | Met? |
 |---|---|---|---|
-| AC1 | candidate ≥ baseline + 0.02 mAP50-95 on FSOCO test | see §4 | see §4 |
+| AC1 | candidate ≥ baseline + 0.02 mAP50-95 on FSOCO test | candidate 0.555 vs baseline 0.573 (−0.018) → gate **rejected**, v1 stays `@production` | **not met** (see §4) |
 | AC2 | sim→real gap reported | baseline: FSOCO 0.573 vs sim 0.230 mAP50-95; PSI of a sim stream vs real reference 5.0 (luma) | yes |
 | AC3 | Jetson TRT p95 ≤ 25 ms | engine p95 18.3 ms (trtexec); 27.2 ms inside the Python node (pageable host copies; pinned buffers would remove most of the gap) | yes (engine) |
 | AC4 | served model → commit + run + `dvc.lock` md5 | registry version → run (tags `git_commit`, `dvc_lock_md5`, `data_version`); `X-Model-Version` on every response | yes |
-| AC5 | drift alert after a sim stream ≤ 2 min | PSI > 0.2 within the 200-frame stream (~25 s); rule `for: 1m` | yes |
+| AC5 | drift alert after a sim stream ≤ 2 min | retrain-queue entry 82 s after the sim stream started (Prometheus rule `for: 1m` → Alertmanager → gateway) | yes |
 | AC6 | ingestion throughput reported | 202 frames/s, 152 MB/s | yes |
 | AC7 | teacher audit mAP50 ≥ 0.85 | auto-labelling deferred | deferred |
-| AC8 | `/predict` p95 ≤ 150 ms | 66 ms | yes |
+| AC8 | `/predict` p95 ≤ 150 ms | 66 ms (GPU inference); 160 ms with the CPU-only container | yes (GPU) |
 
 ## 4. Candidate model
 
-*(filled in after the training run)*
+Fine-tune of the baseline (YOLO26n-p2, 1.46 M params) on FSOCO train (6,550) + sim capped at 3,000 = 9,550 images, 1280 px, 6 epochs, MuSGD lr 3e-4, DDP on 3× GTX 1080 Ti (batch 2/GPU, FP32), ~58 min. MLflow run `8031344f`.
+
+| mAP50-95 (AP50 by GT height: tiny / small / medium / large) | baseline v1 | candidate v2 | Δ |
+|---|---|---|---|
+| **test_fsoco** (real, gate metric) | **0.573** (0.605 / 0.853 / 0.912 / 0.954) | 0.555 (0.578 / 0.848 / 0.908 / 0.953) | **−0.018** |
+| test_sim (held-out CompetitionMap2) | 0.230 (0.494 / 0.800 / 0.697 / 0.381) | **0.608** (0.774 / 0.937 / 0.971 / 0.982) | +0.378 |
+| val (sim + FSOCO) | 0.449 | 0.586 | +0.137 |
+| ONNX FP16 p95 (RTX 3050) | 16.6 ms | 15.6 ms | |
+
+**Gate:** map_gain −0.018 < 0.02 → **rejected**. v2 is registered as `@candidate` for traceability; v1 stays `@production`. The result is the sim→real trade-off in numbers: 3k sim frames nearly triple sim-test mAP, but the model drifts slightly away from real-camera appearance, mostly on tiny (< 16 px) cones (AP50 0.605 → 0.578). The gate prevented a regression from reaching the car, which is its purpose. Next experiments (not run, for time): FSOCO-only fine-tune as the control, fewer sim frames or sim only in early epochs, and sim with photometric augmentation.

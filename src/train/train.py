@@ -1,5 +1,6 @@
 import argparse
 import csv
+import os
 import json
 import shutil
 import subprocess
@@ -25,11 +26,13 @@ def remote_fit(name):
     rsync = ['rsync', '-a', '-e', ' '.join(ssh)]
     subprocess.run(rsync + ['--relative', 'src', 'params.yaml', 'data/processed', 'models/baseline.pt', f'{host}:{rdir}/'], cwd=ROOT, check=True)
     job = f'PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True {P["remote"]["python"]} -m src.train.train --fit-only --name {name} > logs/remote_train.log 2>&1; echo $? > logs/remote_train.rc'
-    subprocess.run(ssh + [host, f"cd {rdir} && mkdir -p logs && rm -f logs/remote_train.rc && nohup bash -c '{job}' > /dev/null 2>&1 &"], check=True)  # detached: survives SSH drops
+    if not os.environ.get('CONEOPS_ATTACH'):  # attach = collect an already-running/finished remote job instead of launching one
+        subprocess.run(ssh + [host, f"cd {rdir} && mkdir -p logs && rm -f logs/remote_train.rc && setsid nohup bash -c '{job}' > /dev/null 2>&1 < /dev/null &"], check=True)  # detached: survives SSH drops
     while not (rc := subprocess.run(ssh + [host, f'cat {rdir}/logs/remote_train.rc 2>/dev/null'], capture_output=True, text=True).stdout.strip()):
         time.sleep(60)
     if rc != '0':
         raise SystemExit(f'remote training failed (rc={rc}), see {host}:{rdir}/logs/remote_train.log')
+    (ROOT / 'runs/train').mkdir(parents=True, exist_ok=True)
     subprocess.run(rsync + [f'{host}:{rdir}/runs/train/{name}/', str(ROOT / 'runs/train' / name)], check=True)
     dataset_yaml('train', 'val', name, P['sources'], P.get('caps'))
 

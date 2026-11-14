@@ -18,15 +18,18 @@ def production_metric(client, key):
         split, metric = key.split('/')
         return json.loads((ROOT / 'reports/eval_baseline.json').read_text())[split][metric], 'baseline', None
 
-def register(mlflow, client, run_id, prev, name='candidate'):
+def register(mlflow, client, run_id, prev, name='candidate', promote=True):
+    """Log the ONNX pyfunc as a new registry version (always aliased @candidate); promote = move @production (old one → @previous)."""
     with mlflow.start_run(run_id=run_id):
         info = mlflow.pyfunc.log_model(name='model', python_model=str(ROOT / 'src/train/pyfunc_model.py'), registered_model_name=MODEL,
                                        artifacts={'onnx': str(ROOT / f'models/{name}.onnx'), 'drift_reference': str(ROOT / 'models/drift_reference.json')},
                                        pip_requirements=['onnxruntime', 'opencv-python-headless', 'numpy', 'pandas', 'mlflow', 'prometheus_client'])
     version = info.registered_model_version
-    if prev:
-        client.set_registered_model_alias(MODEL, 'previous', prev)
-    client.set_registered_model_alias(MODEL, 'production', version)
+    client.set_registered_model_alias(MODEL, 'candidate', version)
+    if promote:
+        if prev:
+            client.set_registered_model_alias(MODEL, 'previous', prev)
+        client.set_registered_model_alias(MODEL, 'production', version)
     return version
 
 def decide(cand, prod, p95):
@@ -50,8 +53,7 @@ def main():
         ok, checks = decide(cand[split][metric], prod, exp['infer_p95_ms'])
         report = {'promoted': ok, 'candidate_run': run_id, 'compared_to': prod_name, 'candidate': cand[split][metric], 'production': prod,
                   'checks': {k: {'value': v, 'threshold': t} for k, (v, t) in checks.items()}}
-        if ok:
-            report['registered_version'] = register(mlflow, client, run_id, prod_version)
+        report['registered_version'] = register(mlflow, client, run_id, prod_version, promote=ok)  # rejected models stay traceable as @candidate
         client.set_tag(run_id, 'gate', 'promoted' if ok else 'rejected')
         (ROOT / 'reports/gate.json').write_text(json.dumps(report, indent=1))
         log.info('%s', report)

@@ -74,7 +74,7 @@ ConeOps is a reproducible, monitored lifecycle for the cone detector: **collect 
 
 1. Raw data (`data/raw/{sim,jetson,fsoco}`) is tracked with `dvc add`. Everything after that is a DVC stage output.
 2. Each MLflow run is tagged with `git_commit`, `dvc_lock_md5`, `data_version` (the md5 of the split lists).
-3. Gate registers the model as `coneops` version *N* and, if it passes, moves `@production` to N and `@previous` to the old N.
+3. Gate registers every candidate as `coneops` version *N* with alias `@candidate` (rejected models stay traceable). Only if it passes does `@production` move to N, with `@previous` on the old version. `make rollback` swaps the two aliases and restarts inference.
 4. Responses carry an `X-Model-Version` header, so every prediction can be traced back to its commit and data.
 
 ## 7. Monitoring & retraining loop

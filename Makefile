@@ -35,5 +35,9 @@ serve-native:
 dashboard:
 	python3 scripts/make_dashboard.py
 
-rollback:
-	$(PY) -c "from mlflow import MlflowClient as C; import os; c=C(os.environ.get('MLFLOW_TRACKING_URI','http://localhost:5000')); p=c.get_model_version_by_alias('coneops','previous').version; c.set_registered_model_alias('coneops','production',p); print('production ->', p)"
+promote:  # manual promotion, e.g. for a rollback drill: make promote VERSION=2
+	$(PY) -c "from mlflow import MlflowClient as C; import os; c=C(os.environ.get('MLFLOW_TRACKING_URI','http://localhost:5000')); c.set_registered_model_alias('coneops','previous',c.get_model_version_by_alias('coneops','production').version); c.set_registered_model_alias('coneops','production','$(VERSION)'); print('production ->', '$(VERSION)')"
+
+rollback:  # swap @production and @previous, then restart inference to serve it
+	$(PY) -c "from mlflow import MlflowClient as C; import os; c=C(os.environ.get('MLFLOW_TRACKING_URI','http://localhost:5000')); g=lambda a: c.get_model_version_by_alias('coneops',a).version; p,q=g('production'),g('previous'); c.set_registered_model_alias('coneops','production',q); c.set_registered_model_alias('coneops','previous',p); print('production', p, '->', q)"
+	docker compose restart inference

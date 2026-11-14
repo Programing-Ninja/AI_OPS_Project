@@ -1,0 +1,18 @@
+{
+ "promoted": false,
+ "candidate_run": "8031344fa43e42b3895438000a7346ba",
+ "compared_to": "v1",
+ "candidate": 0.5546662335724589,
+ "production": 0.5730934161583456,
+ "checks": {
+  "map_gain": {
+   "value": -0.0184,
+   "threshold": 0.02
+  },
+  "latency_p95_ms": {
+   "value": 15.58,
+   "threshold": 30
+  }
+ },
+ "registered_version": 2
+}

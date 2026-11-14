@@ -206,3 +206,151 @@ stages:
       hash: md5
       md5: 2afbc0dd8b6b31d088c10a4f65252e88
       size: 1537
+  train:
+    cmd: python -m src.train.train
+    deps:
+    - path: data/processed
+      hash: md5
+      md5: 2d4ac3e056603f9a05e88c537bde29e1.dir
+      size: 1824198
+      nfiles: 5
+    - path: models/baseline.pt
+      hash: md5
+      md5: 065bd9e4d47fdaae94992db2be3a5037
+      size: 3997430
+    - path: src/train/data.py
+      hash: md5
+      md5: 4391ebef594adaae731aeb43ff37a4f4
+      size: 1168
+    - path: src/train/train.py
+      hash: md5
+      md5: 4d6e36c29ec64ae2220471efc3bb392b
+      size: 4271
+    params:
+      params.yaml:
+        classes:
+        - blue
+        - yellow
+        - orange
+        - large_orange
+        seed: 42
+        train:
+          name: ft_sim_fsoco
+          init: models/baseline.pt
+          sources:
+          - sim
+          - fsoco
+          caps:
+            sim: 3000
+          remote:
+            host: harsh@10.21.239.155
+            dir: coneops
+            python: ~/miniconda3/envs/coneops/bin/python
+          device: 0,1,3
+          imgsz: 1280
+          epochs: 6
+          batch: 6
+          patience: 3
+          optimizer: MuSGD
+          lr0: 0.0003
+          lrf: 0.01
+          momentum: 0.9
+          warmup_epochs: 0
+          mosaic: 0.0
+          close_mosaic: 0
+          hsv_h: 0.0
+          hsv_s: 0.0
+          hsv_v: 0.0
+          translate: 0.0
+          scale: 0.0
+          fliplr: 0.5
+          erasing: 0.0
+          amp: false
+          fraction: 1.0
+          workers: 12
+          cache: ram
+    outs:
+    - path: models/candidate.pt
+      hash: md5
+      md5: 342c3632757d626344360af6b3f00ffc
+      size: 3785460
+    - path: reports/train.json
+      hash: md5
+      md5: 93eb8e98a92becc9e756ee6a360048b9
+      size: 124
+  evaluate:
+    cmd: python -m src.train.evaluate --weights models/candidate.pt --name 
+      candidate --splits test_fsoco test_sim val
+    deps:
+    - path: data/processed
+      hash: md5
+      md5: 2d4ac3e056603f9a05e88c537bde29e1.dir
+      size: 1824198
+      nfiles: 5
+    - path: models/candidate.pt
+      hash: md5
+      md5: 342c3632757d626344360af6b3f00ffc
+      size: 3785460
+    - path: src/train/evaluate.py
+      hash: md5
+      md5: ba5e5a96ff150ae09fd8b8bfb9d2bbab
+      size: 3468
+    - path: src/train/metrics.py
+      hash: md5
+      md5: c61907df2967e515c148f2f893c3b492
+      size: 2387
+    params:
+      params.yaml:
+        train.imgsz: 1280
+    outs:
+    - path: reports/eval_candidate.json
+      hash: md5
+      md5: ea403b3a400a8bf2cb9f0274d3951f53
+      size: 1537
+  export:
+    cmd: python -m src.train.export
+    deps:
+    - path: data/interim/manifest.parquet
+      hash: md5
+      md5: d2b463970410f8fad4f0899054ced903
+      size: 3326052
+    - path: data/processed
+      hash: md5
+      md5: 2d4ac3e056603f9a05e88c537bde29e1.dir
+      size: 1824198
+      nfiles: 5
+    - path: models/candidate.pt
+      hash: md5
+      md5: 342c3632757d626344360af6b3f00ffc
+      size: 3785460
+    - path: src/train/export.py
+      hash: md5
+      md5: e5b04b252de149f3e57b5cda9b597062
+      size: 3325
+    - path: src/train/pyfunc_model.py
+      hash: md5
+      md5: e41c264e956df45781e4cbcc83e2f6d3
+      size: 3273
+    params:
+      params.yaml:
+        export:
+          opset: 17
+          half: true
+          drift_bins: 10
+          drift_sources:
+          - fsoco
+          bench_images: 105
+        train.imgsz: 1280
+    outs:
+    - path: models/candidate.onnx
+      hash: md5
+      md5: bca140fcbbf6981db75969b61a46c4fa
+      size: 4276984
+    - path: models/drift_reference.json
+      hash: md5
+      md5: 86ea1039bebaea8503398f4f22f35fec
+      size: 1711
+    - path: reports/export.json
+      hash: md5
+      md5: 7d4995054a260cc3a7f7691ba9bfd7a3
+      size: 211

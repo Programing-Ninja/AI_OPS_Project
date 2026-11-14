@@ -72,6 +72,22 @@
 - *Data transfer:* the laptop→box link runs at ~1.2–1.7 MB/s (hostel Wi-Fi uplink; raw TCP was no faster than SSH, and 8 parallel rsyncs didn't help). Only the frames the run uses are sent (train subset + val = 11,356 images, 3.0 GB). `scripts/train_after_sync.sh` starts `dvc repro train` when the sync ends.
 - *Export fixes:* `device='cpu'` export made Ultralytics set `CUDA_VISIBLE_DEVICES=-1`, so ONNX Runtime silently benchmarked on the CPU; export now uses the GPU. FP32 ONNX Runtime-CUDA p95 was 30.6 ms (over the 30 ms gate), FP16 is **16.6 ms** with matching boxes (pyfunc now feeds the graph's input dtype).
 - *Bootstrap:* the baseline was exported and registered as `coneops` **v1 @production** (`gate.py --bootstrap <baseline run>`), so serving works before any candidate exists.
+- *Run:* 6 epochs in ~58 min (~19 img/s on 3 GPUs vs ~8 img/s on the laptop). Val mAP50-95 0.571 → 0.579 → 0.583 → 0.584 → **0.586** → 0.586 (best = epoch 5). An SSH launch without `< /dev/null` kept the channel open after the job ended. Fixed with `setsid … < /dev/null`, and an attach mode (`CONEOPS_ATTACH=1 dvc repro train`) collected the finished run without retraining.
+- *Laptop GPU fault:* NVIDIA Xid 31 at 18:35 ("Node Reboot Required"). The reboot waited until the train stage had pulled its results; evaluate/export/gate ran after it.
+
+**Results (14 Nov):**
+
+| mAP50-95 | baseline v1 | candidate v2 | Δ |
+|---|---|---|---|
+| test_fsoco (real, gate metric) | **0.573** | 0.555 | −0.018 |
+| test_sim (held-out map) | 0.230 | **0.608** | +0.378 |
+| val (sim + real) | 0.449 | 0.586 | +0.137 |
+| AP50 tiny cones (<16 px), FSOCO | 0.605 | 0.578 | −0.027 |
+| ONNX FP16 p95 (3050) | 16.6 ms | 15.6 ms | |
+
+- **Gate rejected the candidate** (gain −0.018 < +0.02). It is registered as v2 `@candidate` (the gate now registers every candidate, so rejected models stay traceable); v1 stays `@production`. `dvc repro` exits 1 at `gate`, i.e. the CI run is red, as designed.
+- **Sim→real (AC2):** 3k sim frames nearly triple sim-test mAP, but cost a little on real cameras, mostly on tiny cones. Sim data closes the sim gap without improving the real domain at this mix. Next (not run): an FSOCO-only control, fewer sim frames or sim only early, and sim with photometric augmentation.
+- **Rollback drill (E2E-03):** v2 promoted by hand → served (`X-Model-Version: 2`) → `make rollback` (now swaps `@production`/`@previous` and restarts inference) → v1 served again.
 
 
 ## Iteration 5 — Serving + containers (14 Nov 2026)
