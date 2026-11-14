@@ -32,19 +32,19 @@ ConeOps is a reproducible, monitored lifecycle for the cone detector: **collect 
 |---|---|---|
 | FSDS simulator | Renders track frames. The API gives car pose and referee cone positions, which become ground-truth labels. | AirSim/UE4, `fsds` Python client |
 | Jetson + ZED 2i | Captures real SVO2 recordings, and later serves the model at the edge | ZED SDK, TensorRT |
-| FSOCO | Public, human-labelled real cone dataset; used as the gold test set and for teacher training | — |
+| FSOCO | Public, human-labelled real cone dataset; its held-out val split is the gold test set; its train split is the real-domain training data | — |
 | ingest | Decode SVO2/PNG/JPEG → sample → pHash dedup → per-frame scene stats → Parquet manifest | **Ray Data** |
 | label | Projects sim cones to 2D boxes; converts FSOCO to YOLO with the class map | NumPy |
-| train_teacher / autolabel | YOLO11x trained on FSOCO pseudo-labels the Jetson frames; low-confidence frames go to a review queue | Ultralytics, Ray GPU actor |
+| train_teacher / autolabel | *(deferred until Jetson captures exist)* A large model trained on FSOCO pseudo-labels Jetson frames; low-confidence frames go to a review queue | Ultralytics |
 | validate | Data quality gate (box bounds, class ids, empty-frame ratio, cross-split duplicates, class balance) | pandas |
 | split | Session-grouped train/val/test split plus a 150-frame Jetson audit set | — |
-| train / evaluate | Trains the student YOLO11n, evaluates it on FSOCO-test, Jetson-audit and sim-test, and logs to MLflow | Ultralytics, MLflow |
+| train / evaluate | Fine-tunes the baseline YOLO26n-p2 (1.46 M params) on FSOCO + capped sim with DDP on a remote multi-GPU box over SSH; evaluates on FSOCO-test, sim-test and val (incl. AP by box size); logs to MLflow on the laptop | Ultralytics, MLflow |
 | export / gate | ONNX export plus drift reference histograms; gate checks mAP and latency, then registers the model and sets alias `@production` | ONNX, MLflow Registry |
-| inference | Serves `models:/coneops@production` as an MLflow pyfunc on ONNXRuntime | `mlflow models serve` |
+| inference | Serves `models:/coneops@production` (FP16 ONNX) as an MLflow pyfunc on ONNXRuntime: CUDA when run natively, CPU in the container | `mlflow models serve` |
 | gateway | The single REST API for the UI: validation, backend routing, drift computation, pipeline/registry aggregation, `/metrics` | FastAPI |
 | jetson-node | Same `/invocations` contract as inference, backed by a TensorRT engine built on the device | FastAPI, TensorRT |
-| frontend | Static UI: Detect, Pipeline, Monitoring, Manual | nginx, HTML/JS |
-| monitoring | Scrapes every component; Grafana dashboards and drift alert | Prometheus, Pushgateway, Grafana |
+| frontend | Static UI: Detect, Pipeline, Models, Monitoring, Help | nginx, HTML/JS |
+| monitoring | Scrapes every component; alert rules route the drift alert to the gateway's retrain queue; Grafana dashboards | Prometheus, Pushgateway, Alertmanager, Grafana, node-exporter |
 
 ## 5. Design choices & rationale
 
@@ -61,16 +61,19 @@ ConeOps is a reproducible, monitored lifecycle for the cone detector: **collect 
 | **Gateway in front of MLflow serve** | UI calls MLflow directly | Keeps the UI decoupled from model internals; one place for validation, routing, drift, auth and metrics |
 | **Same `/invocations` contract** on laptop and Jetson | Different APIs | The gateway swaps backends without code changes (Strategy pattern) |
 | **Static HTML/JS frontend** | React, Streamlit | Least code. Strictly decoupled from the backend: it calls only the gateway at a configurable `API_BASE`. |
-| **Two compose profiles** (`serve`, `pipeline`) | One stack | 7.4 GB RAM can't run Ray, training and the full serving and monitoring stack together; the profiles isolate them deliberately |
+| **Compose runs serving + monitoring only; the pipeline runs natively** | Training container | A CUDA PyTorch image is ~10 GB to download on a 1 MB/s link, and the laptop's 6 GB GPU / 7.4 GB RAM cannot train at 1280 px with batch > 2. Pipeline stages run with DVC in the pinned conda env; `train` ships the job to a remote GPU box. |
+| **Remote multi-GPU training over SSH** | Train on the laptop (batch 2, ~8 img/s) | The `train` stage rsyncs code + split lists, launches a detached DDP job on 3 GPUs, polls, and pulls the run back; MLflow logging stays local so the registry has one source of truth. |
+| **FP16 ONNX export** | FP32 ONNX | FP32 ONNXRuntime-CUDA on the 3050 measured p95 30.6 ms (over the 30 ms gate); FP16 halves it (16.6 ms) with matching boxes |
+| **Drift reference = real-camera (FSOCO) training frames** | Whole mixed train set | The car runs on real cameras; a reference that is 60 % sim makes real frames look drifted. With an FSOCO reference, real test frames sit near PSI 0 and sim/fog streams alarm. |
 | **Pushgateway** for pipeline stages | None | DVC stages are short-lived batch jobs that Prometheus can't scrape, so each stage pushes its duration, throughput and status |
-| **Self-signed TLS** on gateway and frontend | Plain HTTP | Encryption in transit (a guidelines best practice); secrets in `.env`, which is not committed |
+| **TLS at the nginx edge** (`https://localhost:3443`, self-signed via `make certs`) | TLS in every service | nginx terminates TLS and proxies `/api/` to the gateway, so the browser talks to one encrypted origin. Plain :3000/:8000 stay for local debugging. Certs and `.env` are not committed. |
 
-**Paradigm.** Pipeline stages are functional: each is a pure `main(params) -> outputs` script with its deps and outs declared in `dvc.yaml`. Services are object-oriented where state exists: an `InferenceBackend` interface with `LocalBackend` and `JetsonBackend`, a `DriftMonitor` with a rolling window, and an `MlflowClient` wrapper.
+**Paradigm.** Pipeline stages are functional: each is a pure `main(params) -> outputs` script with its deps and outs declared in `dvc.yaml`. Services are object-oriented where state exists: `ConeModel` (pyfunc wrapping the ONNX session) and `DriftMonitor` (rolling window + PSI). Backends are just URLs sharing one `/invocations` contract, so the gateway routes by name without backend classes.
 
 ## 6. Data flow & versioning
 
 1. Raw data (`data/raw/{sim,jetson,fsoco}`) is tracked with `dvc add`. Everything after that is a DVC stage output.
-2. Each MLflow run is tagged with `git_commit`, `dvc_lock_md5`, `data_version` (the md5 of the split dir) and `teacher_version`.
+2. Each MLflow run is tagged with `git_commit`, `dvc_lock_md5`, `data_version` (the md5 of the split lists).
 3. Gate registers the model as `coneops` version *N* and, if it passes, moves `@production` to N and `@previous` to the old N.
 4. Responses carry an `X-Model-Version` header, so every prediction can be traced back to its commit and data.
 
@@ -78,15 +81,16 @@ ConeOps is a reproducible, monitored lifecycle for the cone detector: **collect 
 
 - **Ops metrics:** request rate, latency histograms, errors (gateway, inference, Jetson), host CPU/RAM/GPU (node-exporter, Jetson tegrastats), pipeline stage durations and throughput (Pushgateway).
 - **Model metrics:** per-class detection counts, mean confidence, boxes per frame.
-- **Drift:** for each scene stat (luma, saturation, blur, mean box area, confidence), the gateway keeps a rolling window of the last 200 requests and computes PSI against the reference histogram exported with the model. Grafana alerts when max PSI > 0.2 for 1 min, and the alert webhook hits `POST /drift/alert` on the gateway. The gateway logs it and appends to `retrain_queue.jsonl`. A host-side watcher runs `dvc repro` with any new Jetson captures, and the gate then decides whether to promote.
+- **Drift:** for each scene stat (luma, saturation, blur, mean box area, confidence), the gateway keeps a rolling window of the last 200 requests and computes PSI against the reference histogram exported with the model. The reference is computed from real-camera (FSOCO) training frames at export time. A Prometheus rule fires when max PSI > 0.2 for 1 min; Alertmanager posts it to `POST /drift/alert`, which logs it and appends to `logs/retrain_queue.jsonl`. The operator (or a cron job) runs `make repro` on new data, and the gate decides whether to promote.
 
 ## 8. Deployment
 
-| Profile | Services | Approx RAM |
+| Where | Services | Notes |
 |---|---|---|
-| `serve` | frontend, gateway, inference, mlflow, prometheus, pushgateway, grafana, node-exporter | ~2.5 GB |
-| `pipeline` | ray-head (+ trainer container launched by `mlflow run`), mlflow, pushgateway | ~4 GB |
-| edge | jetson-node on the Orin Nano (systemd or docker), scraped by the laptop's Prometheus over LAN | — |
+| `docker compose up` | mlflow, inference (CPU ONNX), gateway, frontend (nginx), prometheus, alertmanager, pushgateway, grafana, node-exporter | one shared `coneops-py` image for the Python services |
+| `scripts/serve_native.sh` | mlflow, inference on the GPU (:8011), gateway, frontend | low-latency path; compose's gateway can point at it via `INFERENCE_URL` |
+| native (`make repro`) | DVC pipeline in the `ml_lab` env; `train` runs on the remote GPU box | pushes stage metrics to the Pushgateway |
+| edge | jetson-node on the Orin Nano, scraped by the laptop's Prometheus over LAN | not built yet |
 
 ## 9. Risks
 
@@ -94,5 +98,6 @@ ConeOps is a reproducible, monitored lifecycle for the cone detector: **collect 
 |---|---|
 | ZED SDK not available for the Jetson's JetPack 7.2.1 | Check in Iteration 2; fallback: capture on the laptop with the ZED connected over USB |
 | Teacher labels too noisy | Audit set (AC7), review queue, confidence threshold in `params.yaml` |
-| RAM exhaustion | Compose profiles, Ray `num_cpus` cap, batch sizes in params |
+| RAM exhaustion | Training moved off the laptop; `resource_guard.sh` kills a GPU job at < 1.2 GB free RAM or ≥ 97 °C; Ray `num_cpus` cap |
+| Slow uplink to the GPU box (~1.2 MB/s) | Send only the frames the run uses (train subset + val, 3 GB); training starts automatically when the sync ends |
 | Sim frames look too different to help | That gap is itself the drift result (AC2); real data carries the final model |

@@ -54,7 +54,7 @@
 - Final splits: train 16,262 (9,712 sim + 6,550 FSOCO), val 1,806, test_fsoco 999, test_sim 3,598. Leak guard dropped 1 frame. All classes ≥ 8.8k boxes in train; small orange comes only from FSOCO (15.2k).
 - Disk: 29 GB free. The local DVC remote (`~/dvcstore`, 19 GB) is a second copy on the same disk.
 
-## Iteration 4 — Training + tracking (in progress, paused 27 Oct)
+## Iteration 4 — Training + tracking (27 Oct, finished 14 Nov 2026)
 **Objective:** Evaluate the baseline, fine-tune candidates with MLflow tracking beyond autolog, and close the DVC DAG with `train → evaluate → export → gate → register`.
 **Done so far:**
 - Env: the project now runs on the existing `ml_lab` env (Ultralytics + CUDA torch already there). MLflow, ONNX, ONNX Runtime GPU and Ray were added (additive only), and Ultralytics was upgraded to 8.4.67 to match the baseline (YOLO26 + MuSGD need 8.4).
@@ -65,4 +65,37 @@
   1. An Ultralytics `predict` on a list source loads the whole list at once (OOM at 999 images). Fixed by feeding batch-sized chunks.
   2. Training at batch 8 / 1280 px with the P2 head overflows 6 GB VRAM. Ultralytics' automatic batch retry leaks data-loader workers, and the TaskAlignedAssigner's CPU fallback (up to 104 cones × 136k anchors) exhausted RAM. That crashed the session and rebooted the machine. Fix: batch 2 (2.2 GB VRAM, ~8 img/s, RAM stable), and every GPU job now runs under `scripts/resource_guard.sh` (kills the job below 1.2 GB free RAM or at 97 °C).
 
-**Remaining:** decide the experiment budget, then run the candidate fine-tune(s) and the full DAG through gate/register.
+**14 Nov (final-day sprint):**
+- *Budget:* one candidate run only, fine-tuning the baseline on FSOCO train (6,550) plus sim capped at 3,000 frames (evenly subsampled, new `train.caps` param), 9,550 images in all. The FSOCO-only control and the sim-only run were dropped for time.
+- *Remote multi-GPU training:* the laptop can't train at 1280 px beyond batch 2, so the `train` stage now ships the job to a 4×1080 Ti box (GPU 2 excluded, it is unstable). It rsyncs code, params and split lists, launches a detached `--fit-only` DDP run on GPUs 0, 1 and 3, polls a return-code file every 60 s (so it survives SSH drops), pulls `runs/train/<name>` back, and logs params, per-epoch metrics from `results.csv`, artifacts and the candidate locally to MLflow.
+- *Sizing:* another user's `llama-server` holds 5–7 GB on every card. An FP32 memory probe at 1280 px (no fast FP16 on Pascal, so `amp: false`) gives 2.55 GB at batch 2, 3.85 GB at batch 3 and 5.1 GB at batch 4 per GPU, so batch 6 = 2 per GPU. `cache: ram` (440 GB host) and 12 loader workers per rank (40 threads). A DDP smoke test ran at ~12 img/s (2.6 GB/GPU), so 6 epochs ≈ 1.5 h.
+- *Data transfer:* the laptop→box link runs at ~1.2–1.7 MB/s (hostel Wi-Fi uplink; raw TCP was no faster than SSH, and 8 parallel rsyncs didn't help). Only the frames the run uses are sent (train subset + val = 11,356 images, 3.0 GB). `scripts/train_after_sync.sh` starts `dvc repro train` when the sync ends.
+- *Export fixes:* `device='cpu'` export made Ultralytics set `CUDA_VISIBLE_DEVICES=-1`, so ONNX Runtime silently benchmarked on the CPU; export now uses the GPU. FP32 ONNX Runtime-CUDA p95 was 30.6 ms (over the 30 ms gate), FP16 is **16.6 ms** with matching boxes (pyfunc now feeds the graph's input dtype).
+- *Bootstrap:* the baseline was exported and registered as `coneops` **v1 @production** (`gate.py --bootstrap <baseline run>`), so serving works before any candidate exists.
+
+
+## Iteration 5 — Serving + containers (14 Nov 2026)
+**Objective:** Expose the registered model behind a loosely coupled REST API, with a separate UI, all reproducible via Docker Compose and an MLproject.
+**Method:**
+- `inference`: `mlflow models serve -m models:/coneops@production`. The pyfunc runs FP16 ONNX on CUDA when available, warms up at load (per-thread CUDA EP init cost ~100 ms otherwise) and exports `coneops_infer_seconds` on :9101.
+- `gateway` (FastAPI, `services/gateway/app.py`): the 8 LLD endpoints with one error envelope and request ids. Inputs are validated (type, size, conf, backend); `local`/`jetson` backends share the `/invocations` contract; `/models` and `/pipeline/runs` come from the MLflow Registry, `/pipeline/dag` is built from `dvc.yaml` plus Pushgateway stage metrics, and `/drift` and `/drift/alert` handle drift.
+- `frontend`: static HTML/JS (Detect, Pipeline, Models, Monitoring, Help) on nginx. It only talks to the gateway over REST.
+- Docker: one `coneops-py` image (python:3.11-slim + `requirements-serve.txt`, CPU onnxruntime) for mlflow/inference/gateway. The internet link is ~1.2 MB/s, so a CUDA image (~3 GB of libraries) wasn't viable; `scripts/serve_native.sh` runs the same services natively on the GPU.
+- The repo is mounted at its host path in containers, so MLflow's absolute artifact URIs resolve unchanged.
+- `MLproject` (+ `python_env.yaml`) exposes train/evaluate/export/gate; `requirements.txt` pinned to the `ml_lab` versions.
+**Results:**
+- Gateway → native GPU inference, 200 sequential FSOCO test frames at 1280 px: **p50 58 ms, p95 66 ms** end-to-end (AC8 target ≤ 150 ms). The model alone takes ~15 ms; the rest is base64, JSON and scene stats.
+- ONNX FP16 on CPU (container path): ~86 ms per frame with identical detections.
+- Error paths are verified by tests: 400 `INVALID_IMAGE`/`INVALID_PARAM`, 413, 415, 503 (backend down / Jetson unset), 504 (timeout).
+
+## Iteration 6 — Monitoring, drift, retraining loop (14 Nov 2026)
+**Objective:** Make ops, model and pipeline behaviour visible, and close the loop from input drift to retraining.
+**Method:**
+- Prometheus scrapes the gateway, inference, Pushgateway (pipeline stages), node-exporter and the Jetson slot. Rules: `InputDrift` (max PSI > 0.2 for 1 m), `HighErrorRate`, `SlowInference`.
+- Alertmanager routes `InputDrift` to `POST /drift/alert`, which appends to `logs/retrain_queue.jsonl` (consumed by `make repro`).
+- Grafana is provisioned with a 14-panel dashboard generated by `scripts/make_dashboard.py`: request rate, latency p50/p95, backend vs ONNX latency, PSI per feature with the 0.2 threshold line, detections and confidence per class, model version, error rate, firing alerts, stage duration/throughput/status, host CPU/RAM. It is embedded in the UI's Monitoring tab.
+- `DriftMonitor`: a rolling 200-image window of luma, saturation and blur (the same `scene_stats` as ingest) plus per-detection conf and box height, compared against quantile-bin reference histograms exported with the model. Features are only scored after 30 *images*: the first version counted values, so 2 images × 19 detections fired a false alert.
+- Drift reference = FSOCO (real-camera) training frames only (`export.drift_sources`). With the mixed reference, real FSOCO test frames scored luma PSI 1.9, because 60 % of the reference was sim.
+**Results:**
+- E2E-02: 200 sim frames streamed through the gateway → luma PSI 5.0, saturation 2.5, blur 1.0, conf 0.79 → alert.
+- Tests: 40 unit + gateway-integration tests pass (mocked backend), and 4 live tests pass against the running stack (IT-07, IT-08, PT-02, E2E-02).

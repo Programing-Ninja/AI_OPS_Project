@@ -1,0 +1,77 @@
+# Serving + monitoring stack. The repo is mounted at its host path so MLflow's absolute artifact URIs resolve inside containers.
+# Training/pipeline stages run natively (DVC + ml_lab env, remote GPU box) and push stage metrics to the Pushgateway.
+x-py: &py
+  image: coneops-py:latest
+  build: {context: ., dockerfile: services/Dockerfile}
+  restart: unless-stopped
+  user: "${UID:-1000}:${GID:-1000}"  # files written into the mounted repo stay owned by the host user
+  volumes: ["${REPO_DIR}:${REPO_DIR}"]
+  environment: &env
+    MLFLOW_TRACKING_URI: http://mlflow:5000
+    REPO_DIR: ${REPO_DIR}
+    HOME: /tmp
+
+services:
+  mlflow:
+    <<: *py
+    command: mlflow server --backend-store-uri sqlite:///${REPO_DIR}/mlflow.db --host 0.0.0.0 --port 5000 --allowed-hosts "*" --cors-allowed-origins "*"
+    ports: ["5000:5000"]
+    healthcheck: {test: ["CMD", "curl", "-sf", "localhost:5000/health"], interval: 10s, retries: 12}
+
+  inference:
+    <<: *py
+    command: mlflow models serve -m models:/coneops@production --env-manager local --host 0.0.0.0 --port 8001
+    ports: ["8001:8001", "9101:9101"]
+    depends_on: {mlflow: {condition: service_healthy}}
+    healthcheck: {test: ["CMD", "curl", "-sf", "localhost:8001/ping"], interval: 10s, retries: 30}
+
+  gateway:
+    <<: *py
+    command: uvicorn services.gateway.app:app --host 0.0.0.0 --port 8000
+    ports: ["8000:8000"]
+    environment:
+      <<: *env
+      INFERENCE_URL: ${INFERENCE_URL:-http://inference:8001}
+      JETSON_URL: ${JETSON_URL:-}
+      PUSHGATEWAY_URL: http://pushgateway:9091
+      RETRAIN_QUEUE: ${REPO_DIR}/logs/retrain_queue.jsonl
+      MLFLOW_HTTP_REQUEST_MAX_RETRIES: "1"  # registry down → degraded /health, not a minutes-long backoff
+      MLFLOW_HTTP_REQUEST_TIMEOUT: "5"
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: {mlflow: {condition: service_healthy}}
+
+  frontend:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes: ["./services/frontend:/usr/share/nginx/html:ro", "./services/frontend/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro", "./certs:/etc/nginx/certs:ro"]
+    ports: ["3000:80", "3443:443"]  # https://localhost:3443 serves the UI and proxies /api/ to the gateway (self-signed, make certs)
+
+  pushgateway:
+    image: prom/pushgateway:v1.10.0
+    restart: unless-stopped
+    ports: ["9091:9091"]
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    restart: unless-stopped
+    ports: ["9100:9100"]
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    restart: unless-stopped
+    volumes: ["./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro"]
+    ports: ["9093:9093"]
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    volumes: ["./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana-oss:11.2.0
+    restart: unless-stopped
+    environment: {GF_AUTH_ANONYMOUS_ENABLED: "true", GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer, GF_SECURITY_ALLOW_EMBEDDING: "true"}
+    volumes: ["./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro", "./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro"]
+    ports: ["3001:3000"]

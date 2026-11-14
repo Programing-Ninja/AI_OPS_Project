@@ -10,3 +10,5 @@ run/
 logs/
 runs/
 mlflow.db
+.env
+certs/

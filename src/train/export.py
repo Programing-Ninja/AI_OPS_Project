@@ -26,12 +26,12 @@ def main():
     ap.add_argument('--weights', default=str(ROOT / 'models/candidate.pt'))
     a = ap.parse_args()
     with stage_metrics('export', log):
-        onnx = Path(YOLO(a.weights).export(format='onnx', imgsz=params('train')['imgsz'], opset=P['opset'], half=P['half'], simplify=True, device='cpu'))
+        onnx = Path(YOLO(a.weights).export(format='onnx', imgsz=params('train')['imgsz'], opset=P['opset'], half=P['half'], simplify=True, device=0)).resolve()  # device='cpu' would hide the GPU from ORT
         model = ConeModel().load(str(onnx))
         splits = pd.read_parquet(ROOT / 'data/processed/splits.parquet')
         man = pd.read_parquet(ROOT / 'data/interim/manifest.parquet').merge(splits[['frame_id', 'split']], on='frame_id')
-        train = man[man.split == 'train']
-        val = splits[splits.split == 'val'].sample(P['bench_images'], random_state=params()['seed'])
+        train = man[(man.split == 'train') & man.source.isin(P['drift_sources'])]
+        val = splits[(splits.split == 'val') & splits.source.isin(P['drift_sources'])].sample(P['bench_images'], random_state=params()['seed'])
         lat, conf, box_h = [], [], []
         for p in val.path:
             img = cv2.imread(str(ROOT / p))

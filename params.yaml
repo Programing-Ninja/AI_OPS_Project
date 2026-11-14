@@ -61,23 +61,37 @@ train:
   name: ft_sim_fsoco
   init: models/baseline.pt
   sources: [sim, fsoco]
+  caps: {sim: 3000}
+  remote: {host: harsh@10.21.239.155, dir: coneops, python: ~/miniconda3/envs/coneops/bin/python}
+  device: '0,1,3'
   imgsz: 1280
-  epochs: 15
-  batch: 8
-  patience: 5
+  epochs: 6
+  batch: 6
+  patience: 3
   optimizer: MuSGD
   lr0: 0.0003
-  lrf: 0.1
+  lrf: 0.01
+  momentum: 0.9
+  warmup_epochs: 0
   mosaic: 0.0
   close_mosaic: 0
-  hsv_v: 0.4
+  hsv_h: 0.0
+  hsv_s: 0.0
+  hsv_v: 0.0
+  translate: 0.0
+  scale: 0.0
+  fliplr: 0.5
+  erasing: 0.0
+  amp: false
   fraction: 1.0
-  workers: 4
+  workers: 12
+  cache: ram
 
 export:
   opset: 17
-  half: false
+  half: true
   drift_bins: 10
+  drift_sources: [fsoco]  # reference = deployment domain (real cameras); sim/fog/dusk streams then register as drift
   bench_images: 105
 
 gate:

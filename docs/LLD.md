@@ -4,12 +4,13 @@
 
 | Service | Port | Base URL (env var) |
 |---|---|---|
-| frontend | 3000 (HTTPS) | — |
-| gateway | 8000 (HTTPS) | `API_BASE` in `frontend/config.js` |
-| inference | 8001 (HTTP, internal network), metrics 9101 | `INFERENCE_URL` |
-| jetson-node | 8002 (HTTP, LAN) | `JETSON_URL` |
+| frontend (nginx) | 3000 (HTTP), 3443 (HTTPS, proxies `/api/` → gateway) | gateway = `https://<host>:3443/api` over HTTPS, else `http://<host>:8000`; override with `localStorage.coneops_api` |
+| gateway | 8000 | — |
+| inference (container, CPU ONNX) | 8001, metrics 9101 | `INFERENCE_URL` (default `http://inference:8001`) |
+| inference (native GPU, `serve_native.sh`) | 8011, metrics 9111 | `INFERENCE_URL=http://host.docker.internal:8011` |
+| jetson-node | 8002 (LAN) | `JETSON_URL` (empty = backend disabled) |
 | mlflow | 5000 | `MLFLOW_TRACKING_URI` |
-| prometheus / pushgateway / grafana / node-exporter | 9090 / 9091 / 3001 / 9100 | `PROMETHEUS_URL`, `PUSHGATEWAY_URL` |
+| prometheus / alertmanager / pushgateway / grafana / node-exporter | 9090 / 9093 / 9091 / 3001 / 9100 | `PUSHGATEWAY_URL` |
 
 Class ids are fixed everywhere: `0 blue, 1 yellow, 2 orange, 3 large_orange`. Boxes are `[x1, y1, x2, y2]` in pixels of the original image.
 
@@ -46,7 +47,7 @@ Detect cones in one image.
 {
   "detections": [{"cls": 0, "label": "blue", "conf": 0.91, "box": [412.0, 300.5, 440.2, 352.0]}],
   "counts": {"blue": 5, "yellow": 4, "orange": 0, "large_orange": 2},
-  "latency_ms": {"total": 48.2, "backend": 31.7},
+  "latency_ms": {"total": 48.2, "backend": 31.7, "infer": 14.9},
   "model_version": "7",
   "backend": "local",
   "image": {"width": 1280, "height": 720},
@@ -68,14 +69,14 @@ Merges MLflow runs and Pushgateway stage metrics.
 **200** `{"runs": [{"run_id": "…", "name": "train", "status": "FINISHED"|"FAILED"|"RUNNING", "start": "…", "duration_s": 5321, "params": {…}, "metrics": {…}, "tags": {"git_commit": "…", "dvc_lock_md5": "…"}}]}`
 
 ### 2.5 `GET /pipeline/dag`
-Parsed output of `dvc dag --dot` plus `dvc status` (the repo is mounted read-only).
-**200** `{"nodes": [{"id": "ingest", "status": "ok"|"changed", "last_duration_s": 212, "throughput": {"frames_s": 145.3, "mb_s": 38.2}}], "edges": [["ingest", "label"]]}`
+Built from `dvc.yaml` (edge = a stage depends on another stage's out) plus `dvc.lock` (`locked`) and the Pushgateway's last status/duration/throughput per stage. `status` is `ok`, `failed` or `unknown` (never pushed).
+**200** `{"nodes": [{"id": "ingest", "cmd": "python -m src.data.ingest_ray", "locked": true, "status": "ok", "last_duration_s": 212, "throughput": {"frames_s": 202.1, "mb_s": 152.0}}], "edges": [["label_sim", "ingest"]]}`
 
 ### 2.6 `GET /drift`
-**200** `{"window": 200, "n": 143, "features": {"luma": 0.03, "saturation": 0.11, "blur": 0.02, "box_area": 0.07, "conf": 0.05}, "max_psi": 0.11, "threshold": 0.2, "alert": false, "reference_version": "7"}`
+**200** `{"window": 200, "n": 143, "features": {"luma": 0.03, "saturation": 0.11, "blur": 0.02, "box_h": 0.07, "conf": 0.05}, "max_psi": 0.11, "threshold": 0.2, "alert": false, "reference_version": "7"}`. Features are scored once ≥ 30 images are in the window (`n` counts images; `conf`/`box_h` add one value per detection).
 
 ### 2.7 `POST /drift/alert`
-Grafana webhook receiver. Body: the Grafana alert JSON (fields used: `status`, `alerts[].labels`).
+Alertmanager webhook receiver (route for `InputDrift`). Body: the Alertmanager JSON (fields used: `status`, `alerts[].labels`).
 **202** `{"queued": true, "queue_len": 1}`. Appends `{"ts", "reason", "max_psi", "model_version"}` to `retrain_queue.jsonl`.
 
 ### 2.8 `GET /metrics`
@@ -98,18 +99,20 @@ Also: `GET /ping` → 200 (MLflow), `GET /version` → MLflow version; jetson-no
 ```
 src/common/   config.py (load params.yaml + sim camera), log.py (file + stderr logger), metrics.py (push_stage_metrics)
 src/collect/  fsds_capture.py, jetson_capture.py      scripts/  sim.sh (start/stop FSDS), collect_sim.sh (all maps)
-src/data/     ingest_ray.py, label_sim.py, autolabel.py, validate.py, split.py, scene_stats.py
-src/train/    train_teacher.py, train.py, evaluate.py, export.py, gate.py, pyfunc_model.py
-services/gateway/   app.py, backends.py, drift.py, mlflow_client.py, schemas.py
-services/jetson/    app.py, trt_engine.py
+src/data/     ingest_ray.py, label_sim.py, validate.py, split.py, scene_stats.py
+src/train/    data.py (split lists → YOLO yaml, per-source caps), train.py (local or remote DDP fit + MLflow), evaluate.py, metrics.py (AP by size), export.py, gate.py, pyfunc_model.py
+services/gateway/   app.py (FastAPI routes, error envelope, Prometheus metrics), drift.py (psi, DriftMonitor)
+services/frontend/  index.html, app.js, style.css (served by nginx)
+services/Dockerfile one image for mlflow / inference / gateway        monitoring/  prometheus.yml, alerts.yml, alertmanager.yml, grafana/
+services/jetson/    app.py, trt_engine.py (not built yet)
 ```
 
 | Class / function | Responsibility |
 |---|---|
 | `scene_stats(img, boxes=None) -> dict` | luma, saturation, blur (Laplacian variance), box area, n_cones. Shared by ingest, export and gateway, so training and serving compute features identically. |
 | `project_cones(cones, cam_t, cam_q, ground_z, cam, depth) -> boxes` | Sim ground truth: pinhole projection of the cone base and apex, ± half-width; drops boxes that are behind the camera, too small (< `min_box_px`), truncated (< `min_visible_frac` visible) or occluded (planar depth at box centre < distance − margin) |
-| `ConeModel(mlflow.pyfunc.PythonModel)` | `load_context` creates the ONNX session and starts the `:9101` metrics server; `predict` decodes, letterboxes, runs ONNX, applies NMS and rescales |
-| `InferenceBackend` (ABC) → `HttpBackend(url, timeout)` | `predict(img_bytes, conf) -> list[Detection]`; `local` and `jetson` are two instances with different URLs |
+| `ConeModel(mlflow.pyfunc.PythonModel)` | `load_context` creates the ONNX session (CUDA if available, else CPU; FP16 or FP32 input picked from the graph), warms it up and starts the `:9101` metrics server; `predict` decodes, letterboxes, runs ONNX (end-to-end head, no NMS needed), filters by conf and rescales |
+| `BACKENDS = {'local': INFERENCE_URL, 'jetson': JETSON_URL}` | the gateway posts the same `/invocations` body to either URL |
 | `DriftMonitor(reference, window, threshold)` | `update(stats)`, `psi() -> dict`, `alert -> bool` |
 | `psi(ref_hist, cur_hist, eps=1e-4)` | `Σ (c − r)·ln(c / r)` over bins shared with the reference |
 
@@ -152,14 +155,14 @@ services/jetson/    app.py, trt_engine.py
 | `coneops_confidence` | histogram | cls | gateway |
 | `coneops_drift_psi` | gauge | feature | gateway |
 | `coneops_model_version` | gauge | backend | gateway |
-| `coneops_infer_seconds` | histogram | — | inference :9101, jetson |
+| `coneops_infer_seconds` | histogram | — | inference :9101 (native :9111), jetson |
 | `coneops_jetson_gpu_util`, `coneops_jetson_temp_c` | gauge | — | jetson |
 | `coneops_stage_duration_seconds` | gauge | stage | Pushgateway |
 | `coneops_stage_throughput` | gauge | stage, unit | Pushgateway |
 | `coneops_stage_status` | gauge (1 ok / 0 fail) | stage | Pushgateway |
 | `node_*` | — | — | node-exporter |
 
-Alert rule: `max(coneops_drift_psi) > 0.2 for 1m` → webhook `POST /drift/alert`.
+Alert rules (`monitoring/alerts.yml`): `InputDrift` `max(coneops_drift_psi) > 0.2 for 1m` → Alertmanager → `POST /drift/alert`; `HighErrorRate` 5xx ratio > 5 % for 2m; `SlowInference` backend p95 > 200 ms for 2m.
 
 ## 7. DVC stages
 
@@ -167,13 +170,13 @@ Alert rule: `max(coneops_drift_psi) > 0.2 for 1m` → webhook `POST /drift/alert
 |---|---|---|---|
 | label_sim | `python -m src.data.label_sim` | `data/raw/sim`, `label_sim.py` | `data/interim/labels/sim`; metrics `reports/label_sim.json` |
 | ingest | `python -m src.data.ingest_ray` | `data/raw/{sim,fsoco}`, sim labels, `ingest_ray.py`, `scene_stats.py` | `data/interim/frames`, `manifest.parquet`; metrics `reports/ingest.json` |
-| train_teacher | `python -m src.train.train_teacher` | FSOCO subset | `models/teacher.pt`; `reports/teacher.json` |
-| autolabel | `python -m src.data.autolabel` | manifest, teacher.pt | `data/interim/labels_teacher`, `review_queue.csv` |
+| train_teacher *(deferred)* | `python -m src.train.train_teacher` | FSOCO subset | `models/teacher.pt`; `reports/teacher.json` |
+| autolabel *(deferred)* | `python -m src.data.autolabel` | manifest, teacher.pt | `data/interim/labels_teacher`, `review_queue.csv` |
 | validate | `python -m src.data.validate` | manifest, frames | `reports/validate.json` (exit 1 on failure) |
 | split | `python -m src.data.split` | manifest, `reports/validate.json` | `data/processed/*.txt`, `splits.parquet`; metrics `reports/split.json` |
-| train | `mlflow run . -e train` | processed, `params.yaml:train` | `models/student.pt`, `reports/train.json` |
-| evaluate | `python -m src.train.evaluate` | student.pt, baseline, processed | `reports/eval.json`, plots |
-| export | `python -m src.train.export` | student.pt | `models/student.onnx`, `drift_reference.json` |
+| train | `python -m src.train.train` (also `mlflow run . -e train`) | processed, baseline.pt, `params.yaml:train` | `models/candidate.pt`; `reports/train.json` (MLflow run id) |
+| eval_baseline / evaluate | `python -m src.train.evaluate --weights … --name …` | baseline.pt / candidate.pt, processed | `reports/eval_{baseline,candidate}.json` |
+| export | `python -m src.train.export` | candidate.pt, manifest | `models/candidate.onnx` (FP16), `drift_reference.json`; `reports/export.json` |
 | gate | `python -m src.train.gate` | eval.json, onnx | `reports/gate.json` (exit 1 when not promoted) |
 
 Every stage logs timestamped lines to `logs/<stage>.log` and pushes duration, throughput and status to the Pushgateway in a `finally:` block, so failures are visible too.

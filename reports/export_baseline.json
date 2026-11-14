@@ -1,0 +1,9 @@
+{
+ "onnx": "models/baseline.onnx",
+ "onnx_md5": "5450efabac0d3ca8bedcc763c30c1024",
+ "onnx_mb": 4.08,
+ "provider": "CUDAExecutionProvider",
+ "infer_p50_ms": 14.95,
+ "infer_p95_ms": 16.63,
+ "e2e_p95_ms": 35.01
+}

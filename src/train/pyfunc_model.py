@@ -1,4 +1,5 @@
 import base64
+import os
 import time
 import cv2
 import mlflow.pyfunc
@@ -25,6 +26,12 @@ class ConeModel(mlflow.pyfunc.PythonModel):
 
     def load_context(self, context):
         self.load(context.artifacts['onnx'])
+        from prometheus_client import Histogram, start_http_server
+        self.hist = Histogram('coneops_infer_seconds', 'ONNX session.run time', buckets=[i / 200 for i in range(1, 21)] + [0.2, 0.5, 1])
+        try:
+            start_http_server(int(os.environ.get('METRICS_PORT', 9101)))
+        except OSError:
+            pass  # port taken (second worker); metrics stay on the first
 
     def load(self, path):
         import onnxruntime as ort
@@ -32,15 +39,18 @@ class ConeModel(mlflow.pyfunc.PythonModel):
             ort.preload_dlls()  # CUDA/cuDNN from the nvidia-* pip wheels, if present
         self.sess = ort.InferenceSession(path, providers=[p for p in ('CUDAExecutionProvider', 'CPUExecutionProvider') if p in ort.get_available_providers()])
         self.inp, self.provider = self.sess.get_inputs()[0], self.sess.get_providers()[0]
-        self.size = self.inp.shape[2]
+        self.size, self.dtype = self.inp.shape[2], np.float16 if 'float16' in self.inp.type else np.float32
+        self.detect(np.zeros((64, 64, 3), np.uint8))  # warm-up (CUDA EP init / cuDNN algo search)
         return self
 
     def detect(self, img, conf=0.25):
         x, r, left, top = letterbox(img, self.size)
-        x = np.ascontiguousarray(x[..., ::-1].transpose(2, 0, 1)[None], np.float32) / 255
+        x = (np.ascontiguousarray(x[..., ::-1].transpose(2, 0, 1)[None], np.float32) / 255).astype(self.dtype)
         t = time.perf_counter()
-        out = self.sess.run(None, {self.inp.name: x})[0][0]  # (300, 6): x1 y1 x2 y2 conf cls (end2end, NMS-free)
+        out = self.sess.run(None, {self.inp.name: x})[0][0].astype(np.float32)  # (300, 6): x1 y1 x2 y2 conf cls (end2end, NMS-free)
         ms = (time.perf_counter() - t) * 1000
+        if hasattr(self, 'hist'):
+            self.hist.observe(ms / 1000)
         out = out[out[:, 4] >= conf]
         boxes = (out[:, :4] - [left, top, left, top]) / r
         boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, img.shape[1])

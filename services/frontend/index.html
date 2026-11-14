@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ConeOps</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>ConeOps <small>cone detection for autonomous racing</small></h1>
+  <nav>
+    <button data-tab="detect" class="active">Detect</button>
+    <button data-tab="pipeline">Pipeline</button>
+    <button data-tab="models">Models</button>
+    <button data-tab="monitor">Monitoring</button>
+    <button data-tab="help">Help</button>
+  </nav>
+  <span id="health" class="pill">checking…</span>
+</header>
+
+<main>
+<section id="detect" class="tab active">
+  <div class="controls">
+    <label class="drop" id="drop">Drop a camera frame here or <u>browse</u><input type="file" id="file" accept="image/jpeg,image/png,image/webp" hidden></label>
+    <label>Confidence <input type="range" id="conf" min="0.05" max="0.95" step="0.05" value="0.25"> <b id="confv">0.25</b></label>
+    <label>Backend <select id="backend"><option value="local">Laptop GPU (MLflow serve)</option><option value="jetson">Jetson Orin Nano</option></select></label>
+  </div>
+  <div id="err" class="err" hidden></div>
+  <div class="result">
+    <img id="overlay" alt="">
+    <div id="summary"></div>
+  </div>
+</section>
+
+<section id="pipeline" class="tab">
+  <p class="hint">DVC stages (data → model). Status, duration and throughput come from the Pushgateway; runs from MLflow.</p>
+  <div id="dag" class="dag"></div>
+  <h3>Recent MLflow runs</h3>
+  <table id="runs"></table>
+</section>
+
+<section id="models" class="tab">
+  <p class="hint">Versions of <code>coneops</code> in the MLflow Model Registry. The gate promotes a candidate to <b>@production</b> only if it beats production by ≥ 0.02 mAP50-95 on the FSOCO test set and meets the latency budget.</p>
+  <table id="modeltable"></table>
+</section>
+
+<section id="monitor" class="tab">
+  <div id="drift"></div>
+  <p class="hint">Live dashboards: <a id="grafana" target="_blank">Grafana</a> · <a id="prom" target="_blank">Prometheus</a> · <a id="mlflowui" target="_blank">MLflow</a></p>
+  <iframe id="grafanaframe" title="Grafana"></iframe>
+</section>
+
+<section id="help" class="tab">
+  <h2>How to use ConeOps</h2>
+  <ol>
+    <li><b>Detect</b>: drop a front-camera image (JPEG/PNG/WebP, ≤ 10 MB). Boxes are drawn per cone colour: <span class="c0">blue</span>, <span class="c1">yellow</span>, <span class="c2">orange</span>, <span class="c3">large orange</span>. Lower the confidence slider to see weaker detections.</li>
+    <li><b>Backend</b>: <i>Laptop GPU</i> uses the registered production model served by MLflow; <i>Jetson</i> uses the TensorRT engine on the car's computer (only if it is connected).</li>
+    <li><b>Pipeline</b>: shows each stage of the data → model pipeline, whether its last run succeeded and how fast it was.</li>
+    <li><b>Models</b>: every registered model version with its test scores; <b>production</b> marks the one being served.</li>
+    <li><b>Monitoring</b>: if new images look different from the training data (brightness, colour, blur, confidence), the drift score rises; above 0.2 an alert queues the model for retraining.</li>
+  </ol>
+  <p>Errors show a short message and a request id; give the id to the operator to find the log line.</p>
+</section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

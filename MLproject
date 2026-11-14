@@ -1,0 +1,15 @@
+name: coneops
+python_env: python_env.yaml
+entry_points:
+  main:
+    command: "dvc repro"
+  train:
+    command: "python -m src.train.train"
+  evaluate:
+    parameters: {weights: {type: path, default: models/candidate.pt}, name: {type: string, default: candidate}}
+    command: "python -m src.train.evaluate --weights {weights} --name {name} --splits test_fsoco test_sim val"
+  export:
+    parameters: {weights: {type: path, default: models/candidate.pt}}
+    command: "python -m src.train.export --weights {weights}"
+  gate:
+    command: "python -m src.train.gate"

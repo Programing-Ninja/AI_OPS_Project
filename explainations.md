@@ -208,3 +208,108 @@ def hamming_to(H, h):                       # H: (n, 32) uint8 rows, h: (32,) on
 **Leakage guard:** any train or val frame within 16 bits of *any* test frame of the same source is dropped. FSOCO's random split put consecutive video frames on both sides. The baseline trained on those, but our model won't, so our comparison is, if anything, stricter on us.
 
 Split files list image paths **relative to the repo root**, so they're portable (laptop, Docker, CI). The training step resolves them to absolute paths at run time. Ultralytics resolves relative list entries against the list file's folder, and its `'./'` replacement corrupts `../` paths.
+
+## Iteration 4 — Training, evaluation, export, gate
+
+### Size-binned AP (`src/train/metrics.py`)
+Ultralytics reports one mAP. Cones far away are tiny, and that is where detectors fail, so `ap50_by_size` computes COCO-style AP@0.5 per ground-truth height bin (<16, 16–32, 32–64, ≥64 px). Within a bin, GTs outside it are *ignored*: a detection matched to an out-of-bin GT is neither a TP nor an FP, and unmatched detections count only if their own height is in the bin.
+```python
+if j >= 0 and ov[j] >= 0.5:
+    used[j] = True
+    if inb[j]:
+        tp.append(1); conf.append(row[1])          # TP only if the matched GT is in this bin
+elif lo <= row[5] - row[3] < hi:
+    tp.append(0); conf.append(row[1])              # unmatched: FP only if the box itself is in the bin
+```
+
+### Per-source caps (`src/train/data.py`)
+Sim frames outnumber FSOCO train frames (9.7k vs 6.5k) and are far easier, so the candidate uses at most 3,000 of them, evenly spaced over the sorted list (every map/scenario stays represented):
+```python
+for src, cap in ((caps or {}).items() if split == train else ()):
+    sub = [p for p in lines if p.split('/')[4] == src]
+    keep = set(sub[::max(1, len(sub) // cap)][:cap])
+```
+Only the train split is capped. Val keeps every frame, so model selection still sees the sim domain.
+
+### Remote multi-GPU training as a DVC stage (`src/train/train.py`)
+The laptop's 6 GB GPU trains at 1280 px only at batch 2 (~8 img/s). The `train` stage keeps the same command (`python -m src.train.train`), but if `params.yaml:train.remote` is set it:
+1. rsyncs `src/`, `params.yaml`, `data/processed` and the baseline to the GPU box (frames were synced once beforehand);
+2. starts the fit **detached**, so a dropped SSH session doesn't kill a 1.5 h job, and writes the exit code to a file;
+3. polls that file every 60 s, then rsyncs `runs/train/<name>` back.
+```python
+job = f'... -m src.train.train --fit-only --name {name} > logs/remote_train.log 2>&1; echo $? > logs/remote_train.rc'
+subprocess.run(ssh + [host, f"cd {rdir} && ... nohup bash -c '{job}' > /dev/null 2>&1 &"], check=True)
+while not (rc := subprocess.run(ssh + [host, f'cat {rdir}/logs/remote_train.rc 2>/dev/null'], capture_output=True, text=True).stdout.strip()):
+    time.sleep(60)
+```
+MLflow stays on the laptop. The run is opened locally, then params, per-epoch metrics (replayed from Ultralytics' `results.csv` with `step=epoch`), the run folder and `candidate.pt` are logged after the pull. There is one tracking store and one registry, and the run still has the `git_commit`/`dvc_lock_md5`/`data_version` tags.
+
+GPU sizing came from a probe: a forward/backward pass of the real model on random 1280² batches, measuring `torch.cuda.max_memory_allocated()` for batch 2/3/4 (2.55/3.85/5.1 GB in FP32). Another user's job holds 5–7 GB per card, so the run uses 2 images per GPU on GPUs 0, 1 and 3 (DDP via `device: '0,1,3'`). Pascal has no fast FP16, so `amp: false`.
+
+### Export: two silent pitfalls (`src/train/export.py`, `pyfunc_model.py`)
+- `YOLO.export(device='cpu')` sets `CUDA_VISIBLE_DEVICES=-1` for the whole process, so the ONNX Runtime session created afterwards could not see the GPU and silently fell back to the CPU for the latency benchmark. Export now runs on GPU 0.
+- FP32 ONNX Runtime-CUDA on the 3050 gave p95 30.6 ms, just over the 30 ms gate. `half: true` exports FP16 (16.6 ms). The pyfunc reads the graph's input type and casts accordingly:
+```python
+self.size, self.dtype = self.inp.shape[2], np.float16 if 'float16' in self.inp.type else np.float32
+```
+
+### Gate decision (`src/train/gate.py`)
+```python
+def decide(cand, prod, p95):
+    checks = {'map_gain': (round(cand - prod, 4), P['min_map_gain']), 'latency_p95_ms': (p95, P['max_p95_latency_ms'])}
+    return checks['map_gain'][0] >= checks['map_gain'][1] and p95 <= checks['latency_p95_ms'][1], checks
+```
+The candidate is compared with whatever holds `@production` (falling back to the baseline report before anything is registered). If it passes, it is logged as a models-from-code pyfunc (ONNX + drift reference as artifacts), registered, and the aliases move: old production → `@previous`, new → `@production`. `--bootstrap <run>` registered the baseline as v1, so serving works before a candidate exists.
+
+## Iteration 5 — Serving
+
+### Request path
+```
+browser ──REST──▶ gateway :8000 ──/invocations──▶ inference :8001 (container, CPU) or :8011 (native, GPU)
+                     │  validate → base64 → MLflow scoring JSON → detections → drift update → metrics
+                     └─ MLflow :5000 (registry, runs), Pushgateway :9091 (stage metrics), dvc.yaml (DAG)
+```
+The gateway sends the MLflow pyfunc scoring format, so the Jetson node only has to implement the same `/invocations` contract to become a second backend:
+```python
+body = {'dataframe_split': {'columns': ['image_b64', 'conf'], 'data': [[base64.b64encode(data).decode(), conf]]}}
+```
+
+### One error envelope
+Every failure raises `ApiError(status, code, message)`. One handler turns it into `{"error": {code, message, request_id}}`, and a catch-all logs the stack trace for unknown errors under the same request id (also returned as `X-Request-ID`). Backend failures map to distinct codes: `httpx.TimeoutException` → 504 `BACKEND_TIMEOUT`, connection errors → 503 `BACKEND_UNAVAILABLE`, a non-200 from the model → 502 `UPSTREAM_ERROR`.
+
+### Pipeline DAG without DVC in the container
+`/pipeline/dag` builds edges from `dvc.yaml` itself: a stage depends on another if one of its deps is (or lies under) the other's out. Status comes from the Pushgateway, which every stage writes to in its `finally:` block:
+```python
+owner = {o if isinstance(o, str) else next(iter(o)): n for n, s in stages.items() for o in s.get('outs', []) + s.get('metrics', [])}
+producer = lambda d: next((n for o, n in owner.items() if d == o or d.startswith(o + '/')), None)
+edges = sorted({(producer(d), n) for n, s in stages.items() for d in s.get('deps', []) if producer(d) not in (None, n)})
+```
+
+### Docker on a 1.2 MB/s link
+All three Python services (MLflow server, `mlflow models serve`, the gateway) run from **one** image built from `python:3.11-slim` plus `requirements-serve.txt`, with CPU `onnxruntime` (~15 MB, against ~3 GB of CUDA libraries). The compose file mounts the repo at its *host* path (`${REPO_DIR}:${REPO_DIR}`), because MLflow stored artifact locations as absolute host paths; the same path inside the container makes them resolve without migrating the store. For GPU latency, `scripts/serve_native.sh` starts the same services in the conda env, and the compose gateway can point at it with `INFERENCE_URL=http://host.docker.internal:8011`.
+
+### Warm-up
+Through `mlflow models serve` the first requests took ~110 ms against 14 ms in-process. The server runs `predict` on a thread pool, and ONNX Runtime's CUDA EP pays a one-off cost per new thread. After ~15 requests it settles at ~15 ms. `load()` now runs one dummy inference so at least the first thread starts warm.
+
+## Iteration 6 — Monitoring and drift
+
+### PSI on quantile bins (`services/gateway/drift.py`)
+At export time each feature's reference histogram uses **training quantiles** as bin edges, so every reference bin holds ~10 % of the mass and PSI is well conditioned (no near-empty reference bins blowing up `ln(c/r)`):
+```python
+edges = np.unique(np.quantile(x, np.linspace(0, 1, bins + 1)))
+edges[0], edges[-1] = -np.inf, np.inf
+```
+At serving time the gateway histograms the last 200 images into the same edges and computes `PSI = Σ (c − r)·ln(c / r)` (clipped at 1e-4). Rule of thumb: < 0.1 stable, 0.1–0.2 moderate, > 0.2 shifted, hence the alert threshold.
+
+Features: luma, saturation and blur from the *same* `scene_stats()` used at ingest (no train/serve skew), plus per-detection confidence and box height. Two lessons:
+- **Count images, not values.** Each image adds ~19 confidences, so a "30 samples" minimum was reached after two images and fired a false alert. `n` now counts `update()` calls.
+- **Reference = deployment domain.** With the mixed (60 % sim) train set as reference, real FSOCO test frames scored luma PSI 1.9. The reference now uses FSOCO frames only (`export.drift_sources`), so real frames stay near 0 while sim/fog streams alarm (E2E-02: luma PSI 5.0).
+
+### Alert → retraining queue
+```
+gateway /metrics ─▶ Prometheus (rule InputDrift: max(coneops_drift_psi) > 0.2 for 1m) ─▶ Alertmanager ─▶ POST /drift/alert ─▶ logs/retrain_queue.jsonl
+```
+The queue entry records the alert labels, the max PSI and the model version. `make repro` consumes it. The DVC graph reruns only what changed, and the gate decides whether the retrained model replaces production.
+
+### Dashboard as code
+`scripts/make_dashboard.py` holds the 14 panels as a list of `(title, type, [(PromQL, legend)], unit, width)` tuples and lays them out on Grafana's 24-column grid, so panels are reviewed as code rather than as a 500-line JSON file.

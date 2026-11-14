@@ -9,3 +9,31 @@ collect-sim:
 
 label-sim:
 	$(PY) -m src.data.label_sim --preview 5
+
+test-unit:
+	$(PY) -m pytest -q tests/unit tests/integration/test_gateway.py
+
+test-live:
+	$(PY) -m pytest -q -s tests/integration/test_live.py tests/e2e
+
+repro:
+	PATH=$(HOME)/miniconda3/envs/$(ENV)/bin:$(PATH) env -u PYTHONPATH PYTHONNOUSERSITE=1 dvc repro
+
+certs:
+	mkdir -p certs && [ -f certs/coneops.crt ] || openssl req -x509 -nodes -newkey rsa:2048 -days 365 -subj /CN=localhost -keyout certs/coneops.key -out certs/coneops.crt
+
+up: certs
+	printf "REPO_DIR=$(CURDIR)\nUID=$$(id -u)\nGID=$$(id -g)\n" > .env
+	docker compose up -d --build
+
+down:
+	docker compose down
+
+serve-native:
+	scripts/serve_native.sh
+
+dashboard:
+	python3 scripts/make_dashboard.py
+
+rollback:
+	$(PY) -c "from mlflow import MlflowClient as C; import os; c=C(os.environ.get('MLFLOW_TRACKING_URI','http://localhost:5000')); p=c.get_model_version_by_alias('coneops','previous').version; c.set_registered_model_alias('coneops','production',p); print('production ->', p)"

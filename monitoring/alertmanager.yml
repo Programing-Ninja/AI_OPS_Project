@@ -1,0 +1,5 @@
+route: {receiver: gateway, group_wait: 10s, repeat_interval: 1h, routes: [{matchers: [alertname="InputDrift"], receiver: retrain}]}
+receivers:
+  - name: gateway
+  - name: retrain
+    webhook_configs: [{url: "http://gateway:8000/drift/alert"}]

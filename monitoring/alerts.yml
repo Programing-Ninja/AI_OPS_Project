@@ -1,0 +1,16 @@
+groups:
+  - name: coneops
+    rules:
+      - alert: InputDrift
+        expr: max(coneops_drift_psi) > 0.2
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "PSI {{ $value }} above 0.2: serving inputs drifted from the training reference"}
+      - alert: HighErrorRate
+        expr: sum(rate(coneops_requests_total{status=~"5.."}[5m])) / sum(rate(coneops_requests_total[5m])) > 0.05
+        for: 2m
+        labels: {severity: critical}
+      - alert: SlowInference
+        expr: histogram_quantile(0.95, sum by (le) (rate(coneops_backend_latency_seconds_bucket[5m]))) > 0.2
+        for: 2m
+        labels: {severity: warning}
