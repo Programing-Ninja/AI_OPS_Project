@@ -21,20 +21,33 @@
 <main>
 <section id="detect" class="tab active">
   <div class="controls">
-    <label class="drop" id="drop">Drop a camera frame here or <u>browse</u><input type="file" id="file" accept="image/jpeg,image/png,image/webp" hidden></label>
+    <label class="drop" id="drop">Drop a camera frame or a short video here, or <u>browse</u><input type="file" id="file" accept="image/jpeg,image/png,image/webp,video/*" hidden></label>
     <label>Confidence <input type="range" id="conf" min="0.05" max="0.95" step="0.05" value="0.25"> <b id="confv">0.25</b></label>
     <label>Backend <select id="backend"><option value="local">Laptop GPU (MLflow serve)</option><option value="jetson">Jetson Orin Nano</option></select></label>
+    <label>Video: a frame every <select id="every"><option>0.5</option><option selected>1</option><option>2</option></select> s</label>
   </div>
+  <div id="busy" class="busy" hidden><i></i><span id="busymsg">Detecting…</span></div>
   <div id="err" class="err" hidden></div>
   <div class="result">
     <img id="overlay" alt="">
-    <div id="summary"></div>
+    <div id="summary"><div class="hint">Results appear here. Videos are split into frames in your browser and each frame is sent to the API.</div></div>
   </div>
+  <div id="strip" class="strip"></div>
 </section>
 
 <section id="pipeline" class="tab">
   <p class="hint">DVC stages (data → model). Status, duration and throughput come from the Pushgateway; runs from MLflow.</p>
   <div id="dag" class="dag"></div>
+  <h3>Run the pipeline</h3>
+  <div class="controls">
+    <label>Stage <select id="target"><option value="all">all stages (dvc repro)</option></select></label>
+    <label><input type="checkbox" id="force"> force re-run this stage only</label>
+    <button id="runbtn" class="btn">Run</button>
+    <span id="runmsg" class="hint"></span>
+  </div>
+  <h3>Jobs <small class="hint">(executed by the host pipeline worker; failures in red, click a row for its log)</small></h3>
+  <table id="jobs"></table>
+  <pre id="joblog" class="log" hidden></pre>
   <h3>Recent MLflow runs</h3>
   <table id="runs"></table>
 </section>

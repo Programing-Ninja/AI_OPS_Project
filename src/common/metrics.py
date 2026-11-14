@@ -1,11 +1,14 @@
+"""Pipeline stage instrumentation pushed to the Prometheus Pushgateway."""
+
 import os
 import time
 from contextlib import contextmanager
 from prometheus_client import CollectorRegistry, Gauge, push_to_gateway
 
+
 @contextmanager
 def stage_metrics(stage, log):
-    """Times a pipeline stage and pushes duration/throughput/status to the Pushgateway (no-op if PUSHGATEWAY_URL unset)."""
+    """Time a pipeline stage and push duration/throughput/status to the Pushgateway (no-op without PUSHGATEWAY_URL)."""
     out, t0, ok = {}, time.time(), 0
     try:
         yield out
@@ -15,7 +18,9 @@ def stage_metrics(stage, log):
         url = os.environ.get('PUSHGATEWAY_URL')
         if url:
             reg = CollectorRegistry()
-            Gauge('coneops_stage_duration_seconds', 'stage wall time', ['stage'], registry=reg).labels(stage).set(out['duration_s'])
+            Gauge('coneops_stage_duration_seconds', 'stage wall time', ['stage'], registry=reg).labels(stage).set(
+                out['duration_s']
+            )
             Gauge('coneops_stage_status', '1 ok / 0 failed', ['stage'], registry=reg).labels(stage).set(ok)
             g = Gauge('coneops_stage_throughput', 'stage throughput', ['stage', 'unit'], registry=reg)
             for unit, v in out.get('throughput', {}).items():

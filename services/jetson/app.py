@@ -1,3 +1,5 @@
+"""Jetson edge node: TensorRT FP16 engine behind the same /invocations contract as MLflow serve."""
+
 import base64
 import glob
 import os
@@ -12,9 +14,12 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Gauge, Histogram, generate_latest
 
 ENGINE = os.environ.get('ENGINE', 'coneops_v1_fp16.engine')
-INFER = Histogram('coneops_infer_seconds', 'TensorRT execute time', buckets=[i / 200 for i in range(1, 21)] + [0.2, 0.5, 1])
+INFER = Histogram(
+    'coneops_infer_seconds', 'TensorRT execute time', buckets=[i / 200 for i in range(1, 21)] + [0.2, 0.5, 1]
+)
 TEMP = Gauge('coneops_jetson_temp_c', 'max thermal zone temperature')
 GPU = Gauge('coneops_jetson_gpu_util', 'GPU load 0-1')
+
 
 class TrtEngine:
     """Static-shape TensorRT engine with pinned host/device buffers bound once (TRT 10 tensor API)."""
@@ -47,16 +52,20 @@ class TrtEngine:
             cudart.cudaStreamSynchronize(self.stream)
             return outs[0][0].astype(np.float32)  # (300, 6): x1 y1 x2 y2 conf cls (end-to-end head)
 
+
 def letterbox(img, size):
+    """Resize keeping aspect ratio and pad to size x size (pad 114, as in training)."""
     h, w = img.shape[:2]
     r = size / max(h, w)
     nh, nw = round(h * r), round(w * r)
     top, left = (size - nh) // 2, (size - nw) // 2
     out = np.full((size, size, 3), 114, np.uint8)
-    out[top:top + nh, left:left + nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
+    out[top : top + nh, left : left + nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
     return out, r, left, top
 
+
 def detect(img, conf):
+    """Letterbox, run the engine, filter by confidence and map boxes back."""
     x, r, left, top = letterbox(img, model.size)
     x = np.ascontiguousarray(x[..., ::-1].transpose(2, 0, 1)[None], np.float32) / 255
     t = time.perf_counter()
@@ -67,14 +76,22 @@ def detect(img, conf):
     boxes = (out[:, :4] - [left, top, left, top]) / r
     boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, img.shape[1])
     boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, img.shape[0])
-    return {'boxes': boxes.round(1).tolist(), 'scores': out[:, 4].round(4).tolist(), 'classes': out[:, 5].astype(int).tolist(), 'infer_ms': round(ms, 2)}
+    return {
+        'boxes': boxes.round(1).tolist(),
+        'scores': out[:, 4].round(4).tolist(),
+        'classes': out[:, 5].astype(int).tolist(),
+        'infer_ms': round(ms, 2),
+    }
+
 
 model = TrtEngine(ENGINE)
 detect(np.zeros((64, 64, 3), np.uint8), 0.25)  # warm-up
 app = FastAPI(title='ConeOps jetson-node')
 
+
 @app.post('/invocations')
 async def invocations(request: Request):
+    """MLflow scoring format: dataframe_split with image_b64 and conf."""
     try:
         df = (await request.json())['dataframe_split']
         rows = [dict(zip(df['columns'], r)) for r in df['data']]
@@ -85,15 +102,21 @@ async def invocations(request: Request):
     except (KeyError, ValueError, TypeError) as e:
         return JSONResponse({'error_code': 'BAD_REQUEST', 'message': str(e)}, 400)
 
+
 @app.get('/ping')
 def ping():
+    """Liveness probe."""
     return 'ok'
+
 
 @app.get('/health')
 def health():
+    """Engine file, input size and TensorRT version."""
     return {'engine': os.path.basename(ENGINE), 'imgsz': model.size, 'trt': trt.__version__}
 
+
 def sysfs(pattern):
+    """Integer values from readable sysfs files matching a glob."""
     vals = []
     for f in glob.glob(pattern):
         try:
@@ -102,8 +125,10 @@ def sysfs(pattern):
             pass  # some zones report "No data available"
     return vals
 
+
 @app.get('/metrics')
 def metrics():
+    """Prometheus exposition incl. Jetson temperature and GPU load."""
     if t := sysfs('/sys/class/thermal/thermal_zone*/temp'):
         TEMP.set(max(t) / 1000)
     if g := sysfs('/sys/devices/platform/bus@0/*.gpu/load') or sysfs('/sys/devices/platform/*gpu*/load'):

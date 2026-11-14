@@ -30,3 +30,20 @@ iframe { width: 100%; height: 900px; border: 0; border-radius: 8px; background: 
 .c0 { color: #4f8bff; } .c1 { color: #ffdc00; } .c2 { color: #ff8c00; } .c3 { color: #ff3c00; }
 .bar { height: 10px; background: #2a323d; border-radius: 5px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--ok); }
 .bar i.hi { background: var(--bad); }
+.btn { background: var(--acc); color: #000; border: 0; padding: 6px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; }
+.btn:disabled { opacity: .5; cursor: wait; }
+tr.failed td { color: var(--bad); } tr.running td { color: var(--acc); } tr.succeeded td:nth-child(3) { color: var(--ok); }
+#jobs tr[data-id] { cursor: pointer; } #jobs tr[data-id]:hover { background: #1f2630; }
+.log { background: #05080b; color: #b8c4cf; padding: 12px; border-radius: 8px; max-height: 320px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+[hidden] { display: none !important; }
+.busy { display: flex; align-items: center; gap: 10px; color: var(--mut); margin-bottom: 12px; }
+.busy i { width: 16px; height: 16px; border: 3px solid #3a4450; border-top-color: var(--acc); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.strip { display: flex; gap: 8px; overflow-x: auto; margin-top: 12px; }
+.strip figure { margin: 0; flex: 0 0 180px; cursor: pointer; } .strip img { width: 100%; border-radius: 6px; }
+.strip figcaption { font-size: 12px; color: var(--mut); }
+@media (max-width: 900px) {
+  header { gap: 10px; padding: 10px 14px; } .pill { margin-left: 0; } main { padding: 14px; }
+  .result { grid-template-columns: 1fr; } .controls { gap: 12px; } .drop { min-width: 100%; }
+  table { display: block; overflow-x: auto; white-space: nowrap; } iframe { height: 600px; }
+}

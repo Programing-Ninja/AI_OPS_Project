@@ -14,7 +14,7 @@ x-py: &py
 services:
   mlflow:
     <<: *py
-    command: mlflow server --backend-store-uri sqlite:///${REPO_DIR}/mlflow.db --host 0.0.0.0 --port 5000 --allowed-hosts "*" --cors-allowed-origins "*"
+    command: mlflow server --backend-store-uri sqlite:///${REPO_DIR}/mlflow.db --host 0.0.0.0 --port 5000 --allowed-hosts "*" --cors-allowed-origins "*" --expose-prometheus /tmp/mlflow_metrics
     ports: ["5000:5000"]
     healthcheck: {test: ["CMD", "curl", "-sf", "localhost:5000/health"], interval: 10s, retries: 12}
 
@@ -49,12 +49,21 @@ services:
   pushgateway:
     image: prom/pushgateway:v1.10.0
     restart: unless-stopped
+    command: ["--persistence.file=/data/pushgateway.db", "--persistence.interval=30s"]  # stage metrics survive restarts
+    volumes: ["pushgateway:/data"]
     ports: ["9091:9091"]
 
   node-exporter:
     image: prom/node-exporter:v1.8.2
     restart: unless-stopped
+    command: ["--collector.textfile.directory=/textfile"]  # host GPU metrics written by scripts/gpu_metrics.sh
+    volumes: ["./logs/node_textfile:/textfile:ro"]
     ports: ["9100:9100"]
+
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.3.0
+    restart: unless-stopped
+    command: ["--nginx.scrape-uri=http://frontend:8080/stub_status"]
 
   alertmanager:
     image: prom/alertmanager:v0.27.0
@@ -75,3 +84,6 @@ services:
     environment: {GF_AUTH_ANONYMOUS_ENABLED: "true", GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer, GF_SECURITY_ALLOW_EMBEDDING: "true"}
     volumes: ["./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro", "./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro"]
     ports: ["3001:3000"]
+
+volumes:
+  pushgateway:

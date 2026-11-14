@@ -1,4 +1,5 @@
 """Against the running stack (make up / native serve). Skipped when the gateway is not reachable."""
+
 import os
 import time
 from pathlib import Path
@@ -13,24 +14,34 @@ try:
 except httpx.HTTPError:
     pytest.skip('gateway not running', allow_module_level=True)
 
+
 def frames(split, n, source=None):
-    lines = [p for p in (ROOT / 'data/processed' / f'{split}.txt').read_text().split() if not source or f'/{source}/' in p]
-    return [ROOT / p for p in lines[::max(1, len(lines) // n)][:n]]
+    lines = [
+        p for p in (ROOT / 'data/processed' / f'{split}.txt').read_text().split() if not source or f'/{source}/' in p
+    ]
+    return [ROOT / p for p in lines[:: max(1, len(lines) // n)][:n]]
+
 
 def predict(p, **q):
     return httpx.post(f'{GW}/predict', files={'file': (p.name, p.read_bytes(), 'image/jpeg')}, params=q, timeout=30)
+
 
 def test_live_predict_matches_labels():  # IT-07 (through the gateway to the real inference service)
     hits = 0
     for p in frames('test_fsoco', 10):
         d = predict(p).json()
-        gt = {int(l.split()[0]) for l in Path(str(p).replace('/images/', '/labels/')).with_suffix('.txt').read_text().splitlines()}
+        gt = {
+            int(ln.split()[0])
+            for ln in Path(str(p).replace('/images/', '/labels/')).with_suffix('.txt').read_text().splitlines()
+        }
         hits += bool(gt & {x['cls'] for x in d['detections']})
     assert hits >= 8
+
 
 def test_live_registry_endpoints():  # IT-08
     assert any('production' in m['aliases'] for m in httpx.get(f'{GW}/models', timeout=30).json()['models'])
     assert httpx.get(f'{GW}/pipeline/runs?limit=5', timeout=30).json()['runs']
+
 
 def test_latency_p95():  # PT-02: 200 sequential requests at 1280 px, p95 <= 150 ms (AC8)
     ps = frames('test_fsoco', 200)
@@ -42,6 +53,7 @@ def test_latency_p95():  # PT-02: 200 sequential requests at 1280 px, p95 <= 150
     p95 = float(np.percentile(lat[10:], 95))
     print(f'PT-02 p50 {np.percentile(lat[10:], 50):.1f} ms, p95 {p95:.1f} ms')
     assert p95 <= 150
+
 
 def test_sim_stream_triggers_drift():  # E2E-02 (gateway side): sim frames vs real-camera reference
     for p in frames('test_sim', 200, 'sim'):

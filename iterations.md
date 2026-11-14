@@ -131,3 +131,23 @@
 - Through the gateway over Tailscale: p50 108 / p95 166 ms. Same detections as the laptop model on the same frame (7 blue, 12 yellow).
 
 **Laptop GPU fault (18:35):** the kernel logged NVIDIA Xid 31 (MMU fault, `CE2_PBDMA0`) and set "Node Reboot Required". New CUDA contexts fail with `cudaErrorUnknown` (999); the Jetson and the remote training box are unaffected. The reboot is deferred until the remote `train` stage has pulled its results, then evaluate/export/gate run on the recovered GPU.
+
+## Iteration 8 — Self-grading against the evaluation guideline, then closing the gaps (14 Nov 2026)
+**Objective:** Score the project against every rubric item (~16.3/20 before the viva) and fix the cheapest high-value gaps.
+**Method and results:**
+- *MLproject verified:* `mlflow run . -e evaluate --env-manager local -P weights=models/baseline.pt -P splits=test_fsoco` → run `926f8c6e` reproduced FSOCO mAP50-95 0.573.
+- *Pipeline management console:* `POST /pipeline/run` (all or one stage, optionally forced), `GET /pipeline/jobs`, `GET /pipeline/jobs/{id}/log`, run by a host worker (`make worker`); the UI has a run control, a jobs table and log tails. A forced `validate` ran from the UI in 5.3 s with its real duration on the DAG. Drift alerts queue a retrain job. Incident: the first drift-triggered job found every stage stale after the reformat and started re-ingesting; it was stopped, outputs restored from the DVC cache and stages `dvc commit`ted; the gate is now idempotent per candidate run.
+- *UI:* video upload with client-side frame sampling (one `/predict` per sampled frame, a clickable strip of annotated frames), a busy indicator, and a responsive layout below 900 px. E2E test with a 5.6 s WebM: 6 frames, 64 ms each.
+- *Monitoring:* all 9 Prometheus targets up (gateway, inference container + native, Jetson, MLflow, nginx, node + laptop GPU, Pushgateway with persistence); 17-panel dashboard. The baseline was repackaged as **v4 @production** so inference exports `coneops_infer_seconds`. Drift windows for per-detection features are now sized in images: box-height PSI on 200 real test frames went from 0.30 to 0.08; every feature ≤ 0.08 and no alert.
+- *Style + CI:* black (120, single quotes) + flake8 with 0 findings; docstrings on all public modules, classes and functions; `make ci` (lint, 41 tests, `dvc status`) as a git pre-push hook.
+- *FSOCO-only control* (`ft_fsoco_control`, MLflow `f5e9c714`, 6,550 images, same recipe, early-stopped after 4 epochs with best = epoch 1):
+
+| mAP50-95 | baseline | FSOCO-only | FSOCO + 3k sim |
+|---|---|---|---|
+| test_fsoco | **0.573** | 0.565 | 0.555 |
+| test_sim | 0.230 | 0.179 | **0.608** |
+| val | 0.449 | 0.429 | 0.586 |
+| AP50 tiny (FSOCO) | **0.605** | 0.602 | 0.578 |
+
+Even real-only fine-tuning loses 0.008 on FSOCO-test, so most of the drop comes from re-training the already-polished baseline at lr 3e-4, not from sim. Sim adds only −0.010 on real images but +0.43 on sim.
+- *Far-cone mixed run (in progress):* all FSOCO + 1,992 sim frames chosen for distant cones (the most boxes < 24 px tall per session: 14.8 far cones/frame vs 9.7 on average), lr0 1e-4, 5 epochs. Selection: `far_cone_frames()` in `src/train/data.py`; experiment overrides via `train.py --set`.

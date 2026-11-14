@@ -4,6 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl libglib2.0
 WORKDIR /app
 COPY requirements-serve.txt .
 RUN pip install --no-cache-dir -r requirements-serve.txt
+RUN pip install --no-cache-dir prometheus-flask-exporter==0.23.2  # for mlflow server --expose-prometheus
 COPY src/ src/
 COPY services/ services/
 ENV PYTHONPATH=/app PYTHONUNBUFFERED=1 MLFLOW_DISABLE_AGENT_HINT=1

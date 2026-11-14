@@ -65,6 +65,7 @@ ConeOps is a reproducible, monitored lifecycle for the cone detector: **collect 
 | **Remote multi-GPU training over SSH** | Train on the laptop (batch 2, ~8 img/s) | The `train` stage rsyncs code + split lists, launches a detached DDP job on 3 GPUs, polls, and pulls the run back; MLflow logging stays local so the registry has one source of truth. |
 | **FP16 ONNX export** | FP32 ONNX | FP32 ONNXRuntime-CUDA on the 3050 measured p95 30.6 ms (over the 30 ms gate); FP16 halves it (16.6 ms) with matching boxes |
 | **Drift reference = real-camera (FSOCO) training frames** | Whole mixed train set | The car runs on real cameras; a reference that is 60 % sim makes real frames look drifted. With an FSOCO reference, real test frames sit near PSI 0 and sim/fog streams alarm. |
+| **Pipeline console = gateway queue + host worker** | Run DVC inside the gateway container | The container has no DVC, data or GPU; the gateway only appends jobs, and a host worker runs `dvc repro` and reports state/logs back. Drift alerts use the same queue, which closes the retrain loop. |
 | **Pushgateway** for pipeline stages | None | DVC stages are short-lived batch jobs that Prometheus can't scrape, so each stage pushes its duration, throughput and status |
 | **TLS at the nginx edge** (`https://localhost:3443`, self-signed via `make certs`) | TLS in every service | nginx terminates TLS and proxies `/api/` to the gateway, so the browser talks to one encrypted origin. Plain :3000/:8000 stay for local debugging. Certs and `.env` are not committed. |
 
@@ -79,7 +80,7 @@ ConeOps is a reproducible, monitored lifecycle for the cone detector: **collect 
 
 ## 7. Monitoring & retraining loop
 
-- **Ops metrics:** request rate, latency histograms, errors (gateway, inference, Jetson), host CPU/RAM/GPU (node-exporter, Jetson tegrastats), pipeline stage durations and throughput (Pushgateway).
+- **Ops metrics:** request rate, latency histograms, errors (gateway, inference, Jetson, MLflow, nginx); host CPU/RAM (node-exporter), laptop GPU (nvidia-smi → textfile collector), Jetson temperature/GPU load; pipeline stage durations, throughput and status (Pushgateway, persisted).
 - **Model metrics:** per-class detection counts, mean confidence, boxes per frame.
 - **Drift:** for each scene stat (luma, saturation, blur, mean box area, confidence), the gateway keeps a rolling window of the last 200 requests and computes PSI against the reference histogram exported with the model. The reference is computed from real-camera (FSOCO) training frames at export time. A Prometheus rule fires when max PSI > 0.2 for 1 min; Alertmanager posts it to `POST /drift/alert`, which logs it and appends to `logs/retrain_queue.jsonl`. The operator (or a cron job) runs `make repro` on new data, and the gate decides whether to promote.
 

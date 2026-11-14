@@ -41,3 +41,16 @@ promote:  # manual promotion, e.g. for a rollback drill: make promote VERSION=2
 rollback:  # swap @production and @previous, then restart inference to serve it
 	$(PY) -c "from mlflow import MlflowClient as C; import os; c=C(os.environ.get('MLFLOW_TRACKING_URI','http://localhost:5000')); g=lambda a: c.get_model_version_by_alias('coneops',a).version; p,q=g('production'),g('previous'); c.set_registered_model_alias('coneops','production',q); c.set_registered_model_alias('coneops','previous',p); print('production', p, '->', q)"
 	docker compose restart inference
+worker:  # host-side runner for pipeline jobs queued from the UI / drift alerts
+	PATH=$(HOME)/miniconda3/envs/$(ENV)/bin:$(PATH) env -u PYTHONPATH PYTHONNOUSERSITE=1 nohup python scripts/pipeline_worker.py > logs/pipeline_worker.out 2>&1 &
+
+gpu-metrics:  # host GPU → node-exporter textfile collector
+	nohup scripts/gpu_metrics.sh > /dev/null 2>&1 &
+
+ci:  # local CI: lint, unit + gateway integration tests, pipeline freshness (run by the git pre-push hook)
+	$(PY) -m flake8 src services tests scripts
+	$(PY) -m pytest -q tests/unit tests/integration/test_gateway.py
+	PATH=$(HOME)/miniconda3/envs/$(ENV)/bin:$(PATH) env -u PYTHONPATH PYTHONNOUSERSITE=1 dvc status
+
+hooks:  # install the pre-push hook that runs `make ci`
+	printf '#!/bin/sh\nexec make -s ci\n' > .git/hooks/pre-push && chmod +x .git/hooks/pre-push

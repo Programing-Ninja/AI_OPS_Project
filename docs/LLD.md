@@ -29,6 +29,7 @@ All errors use one envelope:
 | 415 | `UNSUPPORTED_TYPE` | Content type not jpeg/png/webp |
 | 503 | `BACKEND_UNAVAILABLE` | Inference/Jetson unreachable |
 | 504 | `BACKEND_TIMEOUT` | Backend slower than `BACKEND_TIMEOUT_S` (default 5) |
+| 404 | `NOT_FOUND` | Unknown pipeline job id (log endpoint) |
 | 502 | `UPSTREAM_ERROR` | MLflow/Prometheus/DVC call failed |
 | 500 | `INTERNAL` | Unhandled; logged with stack trace and `request_id` |
 
@@ -73,13 +74,24 @@ Built from `dvc.yaml` (edge = a stage depends on another stage's out) plus `dvc.
 **200** `{"nodes": [{"id": "ingest", "cmd": "python -m src.data.ingest_ray", "locked": true, "status": "ok", "last_duration_s": 212, "throughput": {"frames_s": 202.1, "mb_s": 152.0}}], "edges": [["label_sim", "ingest"]]}`
 
 ### 2.6 `GET /drift`
-**200** `{"window": 200, "n": 143, "features": {"luma": 0.03, "saturation": 0.11, "blur": 0.02, "box_h": 0.07, "conf": 0.05}, "max_psi": 0.11, "threshold": 0.2, "alert": false, "reference_version": "7"}`. Features are scored once ≥ 30 images are in the window (`n` counts images; `conf`/`box_h` add one value per detection).
+**200** `{"window": 200, "n": 143, "features": {"luma": 0.03, "saturation": 0.11, "blur": 0.02, "box_h": 0.07, "conf": 0.05}, "max_psi": 0.11, "threshold": 0.2, "alert": false, "reference_version": "7"}`. Features are scored once ≥ 30 images are in the window (`n` counts images). `conf`/`box_h` add one value per detection, so their windows hold 200 × 25 values (≈ 200 images).
 
 ### 2.7 `POST /drift/alert`
 Alertmanager webhook receiver (route for `InputDrift`). Body: the Alertmanager JSON (fields used: `status`, `alerts[].labels`).
-**202** `{"queued": true, "queue_len": 1}`. Appends `{"ts", "reason", "max_psi", "model_version"}` to `retrain_queue.jsonl`.
+**202** `{"queued": true, "queue_len": 1, "job": "<pipeline job id>"}`. Appends `{"ts", "reason", "labels", "max_psi", "model_version", "job"}` to `retrain_queue.jsonl` and, for firing alerts, queues a pipeline job `all` (§2.8).
 
-### 2.8 `GET /metrics`
+### 2.8 `POST /pipeline/run`
+Pipeline console: queue a DVC run for the host worker (`scripts/pipeline_worker.py`, `make worker`).
+Body `{"target": "all" | <stage>, "force": false, "reason": "manual (UI)"}`. `force` re-runs only that stage (`dvc repro --force --single-item`).
+**202** `{"id": "20261114-143229-6658", "target": "validate", "force": true, "reason": "manual (UI)", "queued": 1794666749.4}`. **400** `INVALID_PARAM` for an unknown stage.
+
+### 2.9 `GET /pipeline/jobs?limit=20`
+**200** `{"jobs": [{"id", "target", "force", "reason", "queued", "state": "queued"|"running"|"succeeded"|"failed", "cmd", "started", "finished", "duration_s", "exit_code"}], "worker": "up"}`. Queue = `logs/pipeline_queue.jsonl` (appended by the gateway), state = `logs/pipeline_jobs.json` (written atomically by the worker only).
+
+### 2.10 `GET /pipeline/jobs/{id}/log?tail=80`
+**200** `text/plain` tail of `logs/jobs/<id>.log`. **404** `NOT_FOUND`.
+
+### 2.11 `GET /metrics`
 Prometheus text exposition (see §6).
 
 ## 3. Inference contract — `POST /invocations` (inference :8001 and jetson-node :8002)
@@ -161,6 +173,9 @@ services/jetson/    app.py (FastAPI + `TrtEngine`: TRT 10 tensor API, cuda-pytho
 | `coneops_stage_throughput` | gauge | stage, unit | Pushgateway |
 | `coneops_stage_status` | gauge (1 ok / 0 fail) | stage | Pushgateway |
 | `node_*` | — | — | node-exporter |
+| `coneops_gpu_util_percent`, `coneops_gpu_memory_used_mb`, `coneops_gpu_temp_c`, `coneops_gpu_power_w` | gauge | gpu | laptop GPU via `scripts/gpu_metrics.sh` → node-exporter textfile collector |
+| `mlflow_http_request_total`, `mlflow_http_request_duration_seconds` | counter / histogram | method, status | MLflow server (`--expose-prometheus`) |
+| `nginx_http_requests_total`, `nginx_connections_*` | counter / gauge | — | nginx `stub_status` via nginx-prometheus-exporter |
 
 Alert rules (`monitoring/alerts.yml`): `InputDrift` `max(coneops_drift_psi) > 0.2 for 1m` → Alertmanager → `POST /drift/alert`; `HighErrorRate` 5xx ratio > 5 % for 2m; `SlowInference` backend p95 > 200 ms for 2m.
 

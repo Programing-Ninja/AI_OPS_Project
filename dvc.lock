@@ -10,12 +10,12 @@ stages:
       nfiles: 28832
     - path: src/common/config.py
       hash: md5
-      md5: 47815c533278987377bf0751a96ccedb
-      size: 1927
+      md5: 0a034edc36c1907b18f3147b7abfe6ea
+      size: 2220
     - path: src/data/label_sim.py
       hash: md5
-      md5: 3b331c698773d28a813e22555464bd93
-      size: 4818
+      md5: 76ad1feb25a862d0bea38066e6b95987
+      size: 5288
     params:
       params.yaml:
         classes:
@@ -66,12 +66,12 @@ stages:
       nfiles: 28832
     - path: src/data/ingest_ray.py
       hash: md5
-      md5: f7334860a37cd997d5b1565092ebc78b
-      size: 6147
+      md5: 3761def3db56224044fabd2459cc664e
+      size: 6974
     - path: src/data/scene_stats.py
       hash: md5
-      md5: b4c1042149f7391417e6de2440004074
-      size: 1051
+      md5: be8e2872b49e76cbf11315f726c5a8d9
+      size: 1262
     params:
       params.yaml:
         classes:
@@ -116,8 +116,8 @@ stages:
       size: 3326052
     - path: src/data/validate.py
       hash: md5
-      md5: 033ac1714b0a0eee2cea0535f9fe3850
-      size: 2411
+      md5: a53ef0fa533c00def86f326df00e6b0a
+      size: 2787
     params:
       params.yaml:
         classes:
@@ -148,8 +148,8 @@ stages:
       size: 639
     - path: src/data/split.py
       hash: md5
-      md5: 1df45e8dfcc037ef4a00f038dba453df
-      size: 2351
+      md5: a8e0c4d499ed8e09861045a8f35064df
+      size: 2590
     params:
       params.yaml:
         classes:
@@ -188,16 +188,16 @@ stages:
       size: 3997430
     - path: src/train/data.py
       hash: md5
-      md5: 4391ebef594adaae731aeb43ff37a4f4
-      size: 1168
+      md5: dad315a169a66f28411ff5da55562489
+      size: 1307
     - path: src/train/evaluate.py
       hash: md5
-      md5: ba5e5a96ff150ae09fd8b8bfb9d2bbab
-      size: 3468
+      md5: 8b35bc8d8a52a4cf0191572f0fb00185
+      size: 4087
     - path: src/train/metrics.py
       hash: md5
-      md5: c61907df2967e515c148f2f893c3b492
-      size: 2387
+      md5: 4fccbe4380b7a9986a5ead2c4492b654
+      size: 2522
     params:
       params.yaml:
         train.imgsz: 1280
@@ -220,12 +220,12 @@ stages:
       size: 3997430
     - path: src/train/data.py
       hash: md5
-      md5: 4391ebef594adaae731aeb43ff37a4f4
-      size: 1168
+      md5: dad315a169a66f28411ff5da55562489
+      size: 1307
     - path: src/train/train.py
       hash: md5
-      md5: 4d6e36c29ec64ae2220471efc3bb392b
-      size: 4271
+      md5: 5d7d98f7a348ed0eb1db2efdcf9c0b33
+      size: 5571
     params:
       params.yaml:
         classes:
@@ -293,12 +293,12 @@ stages:
       size: 3785460
     - path: src/train/evaluate.py
       hash: md5
-      md5: ba5e5a96ff150ae09fd8b8bfb9d2bbab
-      size: 3468
+      md5: 8b35bc8d8a52a4cf0191572f0fb00185
+      size: 4087
     - path: src/train/metrics.py
       hash: md5
-      md5: c61907df2967e515c148f2f893c3b492
-      size: 2387
+      md5: 4fccbe4380b7a9986a5ead2c4492b654
+      size: 2522
     params:
       params.yaml:
         train.imgsz: 1280
@@ -325,12 +325,12 @@ stages:
       size: 3785460
     - path: src/train/export.py
       hash: md5
-      md5: e5b04b252de149f3e57b5cda9b597062
-      size: 3325
+      md5: 4692a2c79f38c9e1aa647d0f580fefc4
+      size: 3735
     - path: src/train/pyfunc_model.py
       hash: md5
-      md5: e41c264e956df45781e4cbcc83e2f6d3
-      size: 3273
+      md5: f88e67707d6b2b30878b32b5c15f0fc8
+      size: 3865
     params:
       params.yaml:
         export:

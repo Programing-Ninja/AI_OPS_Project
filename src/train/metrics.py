@@ -1,6 +1,9 @@
+"""Detection metrics: IoU, average precision and AP50 by ground-truth box height."""
+
 import numpy as np
 
 SIZE_BINS = {'tiny': (0, 16), 'small': (16, 32), 'medium': (32, 64), 'large': (64, 1e9)}
+
 
 def iou(b, G):
     """IoU of one box b (x1,y1,x2,y2) against rows of G."""
@@ -8,6 +11,7 @@ def iou(b, G):
     h = np.clip(np.minimum(b[3], G[:, 3]) - np.maximum(b[1], G[:, 1]), 0, None)
     inter = w * h
     return inter / ((b[2] - b[0]) * (b[3] - b[1]) + (G[:, 2] - G[:, 0]) * (G[:, 3] - G[:, 1]) - inter + 1e-9)
+
 
 def average_precision(tp, conf, npos):
     """All-point interpolated AP from per-detection TP flags."""
@@ -20,9 +24,13 @@ def average_precision(tp, conf, npos):
     rec = np.concatenate([[0], rec, [1]])
     return float(np.sum((rec[1:] - rec[:-1]) * prec[1:]))
 
+
 def ap50_by_size(preds, gts, n_cls, bins=SIZE_BINS):
-    """COCO-style AP@0.5 per GT-height bin: GTs outside the bin are ignored, as are detections matched to them or (unmatched) outside the bin.
-    preds[i]: (k,6) cls,conf,x1,y1,x2,y2 in px; gts[i]: (m,5) cls,x1,y1,x2,y2 in px. Returns {bin: mean AP over classes present}."""
+    """COCO-style AP@0.5 per GT-height bin.
+
+    GTs outside the bin are ignored, as are detections matched to them or (unmatched) outside the bin.
+    preds[i]: (k,6) cls,conf,x1,y1,x2,y2 px; gts[i]: (m,5) cls,x1,y1,x2,y2 px. Returns {bin: mean AP over classes}.
+    """
     out = {}
     for name, (lo, hi) in bins.items():
         aps = []
@@ -40,9 +48,11 @@ def ap50_by_size(preds, gts, n_cls, bins=SIZE_BINS):
                     if j >= 0 and ov[j] >= 0.5:
                         used[j] = True
                         if inb[j]:
-                            tp.append(1); conf.append(row[1])
+                            tp.append(1)
+                            conf.append(row[1])
                     elif lo <= row[5] - row[3] < hi:
-                        tp.append(0); conf.append(row[1])
+                        tp.append(0)
+                        conf.append(row[1])
             ap = average_precision(tp, np.array(conf), npos)
             if not np.isnan(ap):
                 aps.append(ap)

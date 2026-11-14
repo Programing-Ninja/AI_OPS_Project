@@ -6,8 +6,8 @@ entry_points:
   train:
     command: "python -m src.train.train"
   evaluate:
-    parameters: {weights: {type: path, default: models/candidate.pt}, name: {type: string, default: candidate}}
-    command: "python -m src.train.evaluate --weights {weights} --name {name} --splits test_fsoco test_sim val"
+    parameters: {weights: {type: path, default: models/candidate.pt}, name: {type: string, default: candidate}, splits: {type: string, default: "test_fsoco test_sim val"}}
+    command: "python -m src.train.evaluate --weights {weights} --name {name} --splits {splits}"
   export:
     parameters: {weights: {type: path, default: models/candidate.pt}}
     command: "python -m src.train.export --weights {weights}"

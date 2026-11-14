@@ -359,3 +359,51 @@ The first version only registered models that passed, so a rejected run left no 
 
 ### Reading the result
 The candidate improved val (0.449 → 0.586) and sim-test (0.230 → 0.608) but lost 0.018 on FSOCO-test. Val is 60 % sim, so it rewards sim fitting; that is exactly why the gate's primary metric is the real-camera test set and not val. The size-binned AP shows where the loss is: tiny cones (< 16 px) drop 0.605 → 0.578, while 16 px+ cones are essentially unchanged.
+
+## Iteration 8 — Closing the gaps found by self-grading
+
+### Pipeline management console (gateway + host worker)
+The gateway runs in a container without DVC, CUDA or the data, so it can't run the pipeline itself. It only *queues* work; a small host process executes it:
+```
+UI "Run" / drift alert ──POST /pipeline/run──▶ gateway ──append──▶ logs/pipeline_queue.jsonl
+                                                                        │
+                    scripts/pipeline_worker.py (host, ml_lab env) ◀──poll┘ ── dvc repro [--force --single-item <stage>]
+                                                                        │
+UI jobs table ◀──GET /pipeline/jobs, /pipeline/jobs/{id}/log── gateway ◀┴── logs/pipeline_jobs.json (atomic writes), logs/jobs/<id>.log
+```
+One writer per file avoids locking: the gateway only appends to the queue, and the worker is the only writer of the state file, replaced atomically:
+```python
+tmp = STATE.with_suffix('.tmp')
+tmp.write_text(json.dumps(state, indent=1))
+tmp.replace(STATE)  # atomic: the gateway never reads a half-written file
+```
+Stages run through the worker push real duration/throughput/status to the Pushgateway (now persisted to a volume), so the DAG cards show measured numbers. A firing `InputDrift` alert queues an `all` job, which closes the monitor → retrain loop. With no new data `dvc repro` is a near no-op, and the gate decides whether anything changes in production.
+
+Two safety fixes came out of this. A queued retrain after the style reformat found every stage "changed" (code hashes) and started re-ingesting; it was stopped, the outputs restored from the DVC cache, and the stages re-recorded with `dvc commit` (black guarantees AST equivalence). The gate is also idempotent per run: re-gating the same candidate reuses its registry version instead of registering a duplicate.
+
+### Video in the browser
+The UI accepts a video and samples frames **client-side**: seek a hidden `<video>`, draw the frame on a canvas, encode as JPEG, POST it like any image. The API stays single-image, and the video never leaves the browser in full.
+```js
+v.currentTime = i * step;
+await new Promise((r) => { v.onseeked = r; });
+c.getContext('2d').drawImage(v, 0, 0);
+const d = await predict(await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92)), `frame${i}.jpg`);
+```
+A run id cancels an in-flight video if the user drops another file (two overlapping runs used to interleave their frames). A `[hidden] { display: none !important; }` rule fixes the spinner, which the `.busy { display: flex }` rule had kept visible.
+
+### Every component monitored
+| Component | How |
+|---|---|
+| gateway, inference (:9101 container / :9111 native), Jetson | `prometheus_client` in-process |
+| MLflow server | `--expose-prometheus` (needs `prometheus-flask-exporter`, added as its own Docker layer so the big pip layer stays cached) |
+| nginx (frontend) | `stub_status` on an internal port → `nginx-prometheus-exporter` |
+| laptop GPU | `scripts/gpu_metrics.sh` writes `nvidia-smi` values in Prometheus text format for node-exporter's textfile collector (no GPU or DCGM inside containers) |
+| pipeline stages | Pushgateway, now with `--persistence.file` on a volume |
+
+v1 was registered before the inference metrics existed, so the baseline weights were repackaged as **v4** with the current pyfunc and their own drift reference (v3 was deleted after it had been packaged with the candidate's reference by mistake: the DVC-protected `drift_reference.json` hardlink made the manual export fail silently).
+
+### Drift windows sized in images
+`conf` and `box_h` add one value per detection, so a 200-value window covered only ~8 images and was noisy (box-height PSI 0.30 on real test frames). Per-detection features now keep `window × 25` values; on 200 real FSOCO test frames every feature scores ≤ 0.08, while sim streams still alarm.
+
+### Style and CI
+For the submission the rubric's "standard Python style" overrides the original single-blank-line preference: `black -l 120 -S` (PEP 8 spacing, wrapping, single quotes kept), a `.flake8` config (120 columns, black-compatible ignores) with **0 findings**, and a one-line docstring on every public module, class and function. `make ci` runs flake8, the unit and gateway tests and `dvc status`; `make hooks` installs it as a git pre-push hook, so a push is blocked when lint or tests fail.

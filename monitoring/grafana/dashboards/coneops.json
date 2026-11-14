@@ -430,7 +430,48 @@
   },
   {
    "id": 13,
-   "title": "Host CPU busy",
+   "title": "Laptop GPU utilisation / temperature",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 24,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "coneops_gpu_util_percent",
+     "legendFormat": "util %",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "coneops_gpu_temp_c",
+     "legendFormat": "temp \u00b0C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     }
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "title": "Jetson temperature / GPU load",
    "type": "timeseries",
    "datasource": {
     "type": "prometheus",
@@ -439,6 +480,88 @@
    "gridPos": {
     "x": 0,
     "y": 32,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "coneops_jetson_temp_c",
+     "legendFormat": "temp \u00b0C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "coneops_jetson_gpu_util * 100",
+     "legendFormat": "GPU %",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     }
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "title": "MLflow + nginx request rate",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 32,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(rate(mlflow_http_request_total[1m]))",
+     "legendFormat": "mlflow",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "rate(nginx_http_requests_total[1m])",
+     "legendFormat": "nginx",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     }
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "title": "Host CPU busy",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 40,
     "w": 12,
     "h": 8
    },
@@ -461,7 +584,7 @@
    ]
   },
   {
-   "id": 14,
+   "id": 17,
    "title": "Host memory available",
    "type": "timeseries",
    "datasource": {
@@ -470,7 +593,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 32,
+    "y": 40,
     "w": 12,
     "h": 8
    },
