@@ -343,3 +343,19 @@ The node accepts the MLflow scoring body (`dataframe_split` with `image_b64`, `c
 | laptop gateway → Jetson over Tailscale (adds base64 upload of the JPEG, network RTT) | 166 ms |
 
 The ~9 ms gap between the engine and the node is input transfer. Uploading the uint8 letterboxed image (4.9 MB) to pinned memory and normalising on the GPU would remove most of it.
+
+## Final day — gate outcome and registry hygiene
+
+### Every candidate is registered; only winners are promoted
+```python
+version = info.registered_model_version
+client.set_registered_model_alias(MODEL, 'candidate', version)
+if promote:
+    if prev:
+        client.set_registered_model_alias(MODEL, 'previous', prev)
+    client.set_registered_model_alias(MODEL, 'production', version)
+```
+The first version only registered models that passed, so a rejected run left no registry trace. Now the candidate is always a version (`@candidate`), and the aliases carry the decision. `make rollback` swaps `@production` and `@previous` and restarts inference; `make promote VERSION=N` is the manual override (used for the rollback drill).
+
+### Reading the result
+The candidate improved val (0.449 → 0.586) and sim-test (0.230 → 0.608) but lost 0.018 on FSOCO-test. Val is 60 % sim, so it rewards sim fitting; that is exactly why the gate's primary metric is the real-camera test set and not val. The size-binned AP shows where the loss is: tiny cones (< 16 px) drop 0.605 → 0.578, while 16 px+ cones are essentially unchanged.
