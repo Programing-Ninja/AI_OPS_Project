@@ -15,8 +15,8 @@ Explanation video: https://drive.google.com/file/d/1rH5fzqCPHC0z3t1jGWdZmhSGQJzU
 | Architecture diagram + block explanation | [docs/architecture.png](docs/architecture.png), section 3 below |
 | High-level design (choices and reasons) | [docs/HLD.md](docs/HLD.md), section 4 below |
 | Low-level design (endpoints, inputs/outputs) | [docs/LLD.md](docs/LLD.md), section 5 below |
-| Test plan and test cases | [docs/test_plan.md](docs/test_plan.md), section 6 below |
-| Test report | [docs/test_report.md](docs/test_report.md), section 6 below |
+| Test plan and test cases | [docs/test_plan.md](docs/test_plan.md) |
+| Test report (cases, passed, failed, acceptance criteria) | section 6 below |
 | User manual (non-technical) | [docs/user_manual.md](docs/user_manual.md), section 7 below |
 
 ## 3. Architecture

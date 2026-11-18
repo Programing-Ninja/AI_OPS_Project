@@ -55,4 +55,4 @@ Taken from HLD §2: **AC1–AC8**. The test report records each one as measured 
 
 ## 4. Reporting
 
-`pytest --junitxml=reports/tests.xml` → `scripts/test_report.py` renders `docs/test_report.md` with totals (passed / failed / skipped per level), the failure list, and the AC table. The git `pre-push` hook runs the unit and integration suites.
+Test results (totals, pass/fail per level, and the acceptance-criteria table) are in section 6 of [REPORT.md](../REPORT.md). Run `make test-unit` for unit and gateway integration tests, and `make test-live` against the running stack. The git `pre-push` hook runs the unit and integration suites.
