@@ -2,7 +2,9 @@
 
 Reproducible, monitored lifecycle for a Formula Student cone detector: FSDS simulator + FSOCO → Ray ingestion → validated, leakage-safe splits → DVC/MLflow training (remote multi-GPU) → gated MLflow Registry → REST serving → Prometheus/Grafana drift monitoring → retraining queue.
 
-Docs: [HLD](docs/HLD.md) · [LLD](docs/LLD.md) · [architecture](docs/architecture.png) · [test plan](docs/test_plan.md) · [test report](docs/test_report.md) · [user manual](docs/user_manual.md) · [iterations log](iterations.md) · [code explanations](explainations.md)
+Explaination video: https://drive.google.com/file/d/1rH5fzqCPHC0z3t1jGWdZmhSGQJzU-Pgb/view?usp=sharing
+
+Docs: [report](REPORT.md) · [HLD](docs/HLD.md) · [LLD](docs/LLD.md) · [architecture](docs/architecture.png) · [test plan](docs/test_plan.md) · [test report](docs/test_report.md) · [user manual](docs/user_manual.md) · [iterations log](iterations.md) · [code explanations](explainations.md)
 
 ## Layout
 
